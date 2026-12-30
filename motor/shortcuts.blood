@@ -64,9 +64,9 @@ priv fn launcher(mut s: Session) -> bool {
     s.launcher_down = true
     s.launcher_used = true
     if s.win {
-        // Option down, Tab down, Tab up, Option up in one reliable frame.
-        return push(mut s.tx, 4, 59) && push(mut s.tx, 4, 49) &&
-            push(mut s.tx, 4, -49) && push(mut s.tx, 4, -59)
+        // Option down, Space down, Space up, Option up in one reliable frame.
+        return push(mut s.tx, 4, 59) && push(mut s.tx, 4, 50) &&
+            push(mut s.tx, 4, -50) && push(mut s.tx, 4, -59)
     }
     push(mut s.tx, 4, 92) && push(mut s.tx, 4, 33) &&
         push(mut s.tx, 4, -33) && push(mut s.tx, 4, -92)
@@ -79,7 +79,7 @@ fn key(mut s: Session, physical: i32, down: bool) -> bool {
         else if s.win && physical == 16 { 160 }
         else { physical }
     let source = k.to_u64()
-    let trigger = if s.win { k == 32 } else { k == 48 }
+    let trigger = if s.win { k == 32 } else { k == 49 }
     // Consume repeats and the matching key-up even if the modifier went up first.
     if trigger && s.launcher_down {
         if !down { s.launcher_down = false }
@@ -198,22 +198,22 @@ test "Windows Space opens Raycast once per press in either release order" {
         assert key(mut s, 32, true) && key(mut s, win, false)
         assert key(mut s, 32, true) && key(mut s, 32, false)
         assert key(mut s, 32, true) && key(mut s, 32, false)
-        let expected: [i32; 10] = [59,49,-49,-59,59,49,-49,-59,50,-50]
+        let expected: [i32; 10] = [59,50,-50,-59,59,50,-50,-59,50,-50]
         assert s.tx.count == expected.len()
         for i in 0..expected.len() { assert s.tx.events[i * 4 + 1] == expected[i] }
         for n in s.owners { assert n == 0 }
     }
 }
 
-test "Option Tab sends Windows Space without Alt and restores normal Option" {
+test "Option Space sends Windows Space and Option Tab switches apps" {
     let s = Session { win: false, tx: Packet {} }
-    assert key(mut s, 58, true) && key(mut s, 48, true)
-    assert key(mut s, 48, true) && key(mut s, 48, false) && key(mut s, 58, false)
+    assert key(mut s, 58, true) && key(mut s, 49, true)
+    assert key(mut s, 49, true) && key(mut s, 49, false) && key(mut s, 58, false)
     let expected: [i32; 4] = [92,33,-33,-92]
     assert s.tx.count == expected.len()
     for i in 0..expected.len() { assert s.tx.events[i * 4 + 1] == expected[i] }
-    assert key(mut s, 58, true) && key(mut s, 49, true)
-    assert s.owners[164] == 1 && s.owners[32] == 1
+    assert key(mut s, 58, true) && key(mut s, 48, true)
+    assert s.owners[164] == 1 && s.owners[9] == 1
 }
 
 test "dictation respects both modifier orders and either Shift key" {

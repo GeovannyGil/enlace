@@ -1,0 +1,106 @@
+namespace motor
+
+// After the first F12 return from a long Windows session, compare two
+// transmission intervals while both desktops are local. Kind 7 carries
+// reliable phase boundaries. The extra datagrams contain no input events.
+struct LinkCheck {
+    used: bool = false
+    phase: i32 = 0
+    deadline: u64 = 0
+    fast: Timing = Timing {}
+    slow: Timing = Timing {}
+}
+
+fn link_interval(phase: i32) -> u64 {
+    if phase == 1 || phase == 4 { 2000 } else { 8000 }
+}
+
+fn cancel_link(mut s: Session) needs { Platform } {
+    if s.link.phase == 0 { return }
+    s.link.phase = 0
+    Platform.status(7)
+}
+
+fn begin_link(mut s: Session, now: u64) needs { Platform } {
+    if !s.win || s.link.used || s.sending || s.receiving || s.tx.count >= 16 { return }
+    s.link.used = true
+    s.link.phase = 1
+    s.link.deadline = now + 3000000
+    s.dirty = true
+    if push(mut s.tx, 7, 1) { Platform.status(5) }
+}
+
+fn advance_link(mut s: Session, now: u64) needs { Platform } {
+    if s.link.phase == 0 || now < s.link.deadline { return }
+    if !s.win || s.tx.count >= 16 {
+        cancel_link(mut s)
+        return
+    }
+    let next = s.link.phase + 1
+    if !push(mut s.tx, 7, next) {
+        cancel_link(mut s)
+        return
+    }
+    s.dirty = true
+    if next == 5 {
+        s.link.phase = 0
+        Platform.status(6)
+    } else {
+        s.link.phase = next
+        s.link.deadline = now + 3000000
+    }
+}
+
+fn link_marker(mut s: Session, code: i32, now: u64) needs { Platform } {
+    if s.win || s.receiving || s.sending || code != s.link.phase + 1 { return }
+    if code == 1 {
+        if s.link.used { return }
+        s.link.used = true
+        Platform.status(5)
+    }
+    if code == 5 {
+        s.link.phase = 0
+        Platform.link_report(s.link.fast, s.link.slow)
+    } else {
+        s.link.phase = code
+        s.link.deadline = now + 5000000
+    }
+}
+
+fn link_sample(mut t: Timing, prev: u64, serial: u64, elapsed: u64, before: i32, age: i32) {
+    observe(mut t, prev, serial, elapsed)
+    sample_socket(mut t, prev, serial, elapsed, before, age)
+}
+
+test "idle link check uses equal time for both rates and stops at the end" {
+    provide { Platform } {
+        let s = Session { win: true, tx: Packet {}, dirty: false }
+        begin_link(mut s, 1000)
+        for i in 0..4 {
+            let t = 1000 + i * 3000000
+            let period: u64 = if i == 0 || i == 3 { 2000 } else { 8000 }
+            assert s.link.phase == i.to_i32() + 1
+            assert s.tx.count == 1 && s.tx.events[0] == 7
+            confirm(mut s.tx, i + 1)
+            transmitted(mut s, t)
+            assert !transmit_due(s, t + period - 1)
+            assert transmit_due(s, t + period)
+            advance_link(mut s, t + 3000000)
+        }
+        assert s.link.phase == 0 && s.tx.events[1] == 5
+        begin_link(mut s, 20000000)
+        assert s.link.phase == 0
+    }
+}
+
+test "a new crossing cancels diagnostics and late markers cannot resume them" {
+    provide { Platform } {
+        let s = Session { win: false, tx: Packet {} }
+        link_marker(mut s, 1, 1)
+        assert s.link.phase == 1
+        cancel_link(mut s)
+        link_marker(mut s, 2, 2)
+        link_marker(mut s, 1, 3)
+        assert s.link.phase == 0
+    }
+}

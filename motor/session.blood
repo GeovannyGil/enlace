@@ -21,6 +21,8 @@ struct Session {
     motion_waiting: bool = false
     motion_due: u64 = 0
     guard_until: u64 = 0
+    entered_at: u64 = 0
+    link: LinkCheck = LinkCheck {}
     queue_age: i32 = -1
     timing: Timing = Timing {}
     pending_motion: bool = false
@@ -54,6 +56,7 @@ fn local(mut s: Session, e: Input) -> bool needs { Platform } {
     if !s.ready { return true }
     if !s.sending {
         if e.kind != 1 { return true }
+        cancel_link(mut s)
         if s.receiving {
             Platform.report(s.timing)
             s.pending_motion = false
@@ -70,7 +73,8 @@ fn local(mut s: Session, e: Input) -> bool needs { Platform } {
         s.sending = true
         s.dirty = true
         Platform.capture(1, e.a)
-        s.guard_until = Platform.now() + 90000
+        s.entered_at = Platform.now()
+        s.guard_until = s.entered_at + 90000
         return push(mut s.tx, 1, 0)
     }
     // Always accumulate every delta, including reversals at a screen edge.
@@ -80,7 +84,12 @@ fn local(mut s: Session, e: Input) -> bool needs { Platform } {
     } else {
         s.dirty = true
     }
-    if e.kind == 6 { return leave(mut s) }
+    if e.kind == 6 {
+        if !leave(mut s) { return false }
+        let now = Platform.now()
+        if now - s.entered_at >= 10000000 { begin_link(mut s, now) }
+        return true
+    }
     if (e.kind == 3 || e.kind == 5) && !commit_deferred(mut s) { return false }
     if e.kind == 2 || e.kind == 3 { s.refresh = 2 }
     if e.kind == 2 {
@@ -149,6 +158,13 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
         observe(mut s.timing, s.seen, p.serial, now - s.last_rx)
         sample_socket(mut s.timing, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
     }
+    if !s.win && s.link.phase != 0 {
+        if link_interval(s.link.phase) == 2000 {
+            link_sample(mut s.link.fast, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
+        } else {
+            link_sample(mut s.link.slow, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
+        }
+    }
     s.queue_age = age
     s.last_rx = now
     s.seen = p.serial
@@ -163,7 +179,10 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
         s.tx.ack = id
         let kind = p.events[4 * i]
         let code = p.events[4 * i + 1]
-        if kind == 1 {
+        if kind == 7 {
+            link_marker(mut s, code, now)
+        } else if kind == 1 {
+            cancel_link(mut s)
             if s.sending {
                 // Simultaneous crossings cancel, rather than creating a loop.
                 if !leave(mut s) { return false }
@@ -222,7 +241,8 @@ fn flush_motion(mut s: Session) needs { Platform } {
 }
 
 fn transmit_due(s: Session, now: u64) -> bool {
-    s.dirty || (s.motion_waiting && now >= s.motion_due) ||
+    s.dirty || (s.win && s.link.phase != 0 && now - s.last_tx >= link_interval(s.link.phase)) ||
+        (s.motion_waiting && now >= s.motion_due) ||
         now - s.last_tx >= send_interval(s.tx.count > 0, s.refresh)
 }
 
@@ -267,13 +287,14 @@ fn session(id: u64, win: bool) needs { Platform } {
         if s.receiving && batch > s.timing.burst { s.timing.burst = batch }
         flush_motion(mut s)
         now = Platform.now()
+        advance_link(mut s, now)
         if transmit_due(s, now) {
             s.tx.serial = serial_after(s.tx.serial, now - started)
             Platform.send(s.tx)
             transmitted(mut s, now)
         }
         let wait = if batch == 32 { 0 }
-            else if s.tx.count > 0 || s.refresh > 0 || s.receiving { 1000 }
+            else if s.tx.count > 0 || s.refresh > 0 || s.receiving || s.link.phase != 0 { 1000 }
             else { 5000 }
         if Platform.poll(mut e, wait) != 0 && !local(mut s, e) { break }
     }

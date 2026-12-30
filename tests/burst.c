@@ -18,6 +18,7 @@ void el_send(const void *data) {}
 void el_capture(int enable,int y) {}
 void el_release(void) {}
 void el_status(int code) {}
+void el_link_report(const Timing *fast,const Timing *slow) { puts("unexpected test"); }
 void el_report(const Timing *t) {
     if(t->queue_peak!=23000 || t->ingress_extra!=0 || t->loop_peak!=24000) puts("timing mismatch");
     printf("burst=%llu delayed=%llu excess=%llu\n",

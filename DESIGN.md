@@ -40,6 +40,12 @@ The sequence field contains relative transmission time in microseconds and a rol
 
 A high ingress value with a small local queue is consistent with delayed delivery before the socket timestamp. A high queue and a long loop suggest receiver scheduling or processing. These maxima can occur at different times. Driver batching and clock adjustments affect estimates. The metrics cannot prove a Wi-Fi cause or identify delays before capture. Compare equivalent 20-second movements, screen settings and polling rates on Wi-Fi and Ethernet when possible.
 
+## Idle link check
+
+With both peers on 0.4.2, the first Windows F12 return after at least 10 seconds of uninterrupted remote control starts a bounded check. Windows sends authenticated idle updates on the existing socket in four three-second phases targeting 2, 8, 8 and 2 ms intervals. Reliable transition kind 7 brackets the phases. The test runs while both computers have local control. The Windows keyboard hook is removed before the check starts. Windows requests 1 ms timer precision until completion or cancellation. A new crossing takes priority and cancels the check. Restart both peers to repeat.
+
+The Mac groups equal-duration phases under `fast` and `slow` in `ENLACE LINK`. Compare `samples` to confirm the actual arrival rates differ. Check `stamps` for usable timestamps. If available, `late` counts excess arrival intervals of at least 12 ms and `max_us` is the largest excess. The `gaps` count includes reordered or missing serials. Compare delay counts over the equal time windows as well as peak delay. An improvement at the slower rate suggests a pacing experiment. These measurements cannot isolate the router, radio, OS or driver. The test does not automatically change live pacing.
+
 ## Trust boundaries
 
 Pair only your own machines. The shared 32-byte pairing secret stays on disk. Sessions exchange fresh random identifiers and reject stale serials. [libhydrogen](https://github.com/jedisct1/libhydrogen/tree/552f78fa3c23b676a858cf7914e91187ff339427) secretbox uses separate contexts for input and network probes. This is experimental software without an independent security review. The update channel uses a separate signing key. Only the synthetic fixtures print key events.

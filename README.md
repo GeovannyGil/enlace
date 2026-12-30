@@ -1,4 +1,4 @@
-# Enlace 0.4.1
+# Enlace 0.4.2
 
 Share a keyboard, mouse and trackpad between a Mac on the left and a Windows PC on the right. Move through the inner edge to switch computers. Press **F12 on the sending keyboard** to return. On a Mac keyboard you may need Fn+F12.
 
@@ -6,9 +6,9 @@ Share a keyboard, mouse and trackpad between a Mac on the left and a Windows PC 
 
 **Experimental software.** Windows x64 and macOS 15+ on Apple Silicon or Intel support input sharing. Linux x64 supports network diagnostics. The builds are cross-compiled and tested with simulated input on Linux. Physical keyboard layouts, accessibility permissions and application behavior require on-device testing. Project signatures are separate from Authenticode and Apple notarization. Do not disable system protections.
 
-## Updating from 0.3 or 0.4.0
+## Updating from an earlier release
 
-Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.4.1 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
+Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.4.2 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
 
 ## Keyboard shortcuts
 
@@ -18,12 +18,12 @@ Local keyboards retain their normal behavior. These translations apply when cros
 |---|---|---|
 | Switch apps | Alt+Tab → Command+Tab | Command+Tab → Alt+Tab |
 | Cycle backwards | Alt+Shift+Tab → Command+Shift+Tab | Command+Shift+Tab → Alt+Shift+Tab |
-| Open Raycast | Windows+Space → Option+Tab | Option+Tab → Windows+Space |
+| Open Raycast | Windows+Space → Option+Space | Option+Space → Windows+Space |
 | Start dictation | Shift+Alt+M → Command+Shift+M | Command+Shift+M → Shift+Alt+M |
 | Copy or paste | Ctrl+C/V → Command+C/V | Command+C/V → Ctrl+C/V |
 | Cycle tabs | Ctrl+Tab → Control+Tab | Control+Tab → Ctrl+Tab |
 
-Hold Alt and press Tab repeatedly to cycle. Release Alt to select the app. macOS switches applications and may group several windows. Either Windows key followed by Space sends one Option+Tab per Space press. Windows alone and other Windows key combinations still use Command. Right Ctrl stays Control on the Mac for terminal shortcuts. Ordinary Alt+Space is still Option+Space.
+Hold Alt and press Tab repeatedly to cycle. Release Alt to select the app. macOS switches applications and may group several windows. Either Windows key followed by Space sends one Option+Space per Space press. Windows alone and other Windows key combinations still use Command. Right Ctrl stays Control on the Mac for terminal shortcuts. Alt+Space is also Option+Space. Option+Tab on a Mac keyboard sends Alt+Tab to Windows.
 
 Raycast must already use these shortcuts on each computer. Enlace does not install Raycast, inspect the foreground app or change any system bindings. The launcher gesture and dictation shortcut are part of the default profile.
 
@@ -57,6 +57,8 @@ On Windows run
 
 Move the Windows mouse in circles on the Mac for 20 seconds, then press F12. The Mac prints an `ENLACE RX` summary. Compare `ingress_12ms` relative to `timestamps`, plus `extra_max_us`, `ingress_extra_us`, `queue_max_us` and `loop_max_us`. If possible repeat with both machines on Ethernet. Windows reports whether its UDP priority request was accepted at startup. See [the measurement guide](DESIGN.md) for interpretation. Only aggregate counts and timings are printed.
 
+On the first Windows F12 return after at least 10 seconds of continuous remote control, Enlace also compares two packet rates for 12 seconds on the existing connection. Keep both cursors local until the Mac prints `ENLACE LINK`. Crossing cancels the check. It runs at most once per process and does not change mouse settings or send simulated keystrokes. See [the link check](DESIGN.md#idle-link-check) for interpretation.
+
 To test UDP without capturing input, start `./enlace-mac echo 192.0.2.2` on the Mac and run `.\enlace.exe probe 192.0.2.1` on Windows. Stop echo with Ctrl+C. The probe reports round-trip microseconds for up to 300 responses, counting timeouts separately. Windows receives on UDP 40311 and the Mac on 40312. Probe and echo use 40313 and 40314.
 
 ### Limitations
@@ -75,6 +77,6 @@ blood lint
 blood build motor.main --release -o ../enlace
 ```
 
-Use an .exe suffix on Windows. For a local development build run the engine directly with `win PEER_IP` or `mac PEER_IP`. On Linux run `python3 tests/burst.py`, `python3 tests/integration.py` and `python3 tests/updates.py` from the root. The integration fixture needs two free loopback UDP ports. See [UPDATES.md](UPDATES.md) for release builds.
+Use an .exe suffix on Windows. For a local development build run the engine directly with `win PEER_IP` or `mac PEER_IP`. On Linux run `python3 tests/burst.py`, `python3 tests/integration.py`, `python3 tests/link.py` and `python3 tests/updates.py` from the root. The integration fixture needs two free loopback UDP ports. See [UPDATES.md](UPDATES.md) for release builds.
 
 MIT license for Enlace. The vendored libhydrogen library uses the ISC license. Additional notices are under `licencias`.

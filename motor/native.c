@@ -8,6 +8,8 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <qos2.h>
+#include <timeapi.h>
+static int link_timer;
 #else
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -92,11 +94,32 @@ void el_report(const Timing *t) {
            t->samples,t->numbered,t->gaps,t->delayed,t->excess,t->burst,t->inject_us,
            t->timestamps,t->queue_peak,t->ingress_extra,t->loop_peak,t->late_ingress);
 }
+void el_link_report(const Timing *fast,const Timing *slow) {
+    printf("ENLACE LINK | fast_samples=%" PRIu64 " fast_stamps=%" PRIu64
+           " fast_late=%" PRIu64 " fast_max_us=%" PRIu64 " fast_gaps=%" PRIu64
+           " slow_samples=%" PRIu64 " slow_stamps=%" PRIu64
+           " slow_late=%" PRIu64 " slow_max_us=%" PRIu64 " slow_gaps=%" PRIu64 "\n",
+           fast->samples,fast->timestamps,fast->late_ingress,fast->ingress_extra,fast->gaps,
+           slow->samples,slow->timestamps,slow->late_ingress,slow->ingress_extra,slow->gaps);
+}
+static void stop_link_timer(void) {
+#ifdef _WIN32
+    if(link_timer) { timeEndPeriod(1); link_timer=0; }
+#endif
+}
 void el_status(int32_t code) {
     switch (code) {
-    case 1: puts("Enlace 0.4.1 connected. Cross the inner edge. Press F12 on the sender to return."); break;
+    case 1: puts("Enlace 0.4.2 connected. Cross the inner edge. Press F12 on the sender to return."); break;
     case 2: puts("No response for 500 ms. Returning to local control. Restart both peers."); break;
     case 3: puts("No peer after 60 s. Check the IP address, pairing key and firewall."); break;
+    case 5:
+#ifdef _WIN32
+        link_timer=(timeBeginPeriod(1)==TIMERR_NOERROR);
+#endif
+        puts("Checking network timing for 12 seconds. Cross the edge to cancel.");
+        break;
+    case 6: stop_link_timer(); puts("Network check finished. See ENLACE LINK on the Mac."); break;
+    case 7: stop_link_timer(); puts("Network check canceled."); break;
     case 4: puts("Echo active without input capture. Press Ctrl+C to stop."); break;
     }
 }
@@ -125,6 +148,7 @@ void el_release(void) {
     for(int k=1;k<=3;k++) if(buttons[k]) { buttons[k]=0; system_inject(5,k,0); }
 }
 void el_stop(void) {
+    stop_link_timer();
     if(live) {
         if(captured) el_capture(0,height/2);
         el_release();
