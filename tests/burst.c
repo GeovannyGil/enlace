@@ -9,11 +9,12 @@ typedef struct {
 } Packet;
 typedef struct { uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered,timestamps,queue_peak,ingress_extra,loop_peak,late_ingress,elapsed_us,over_25,over_50,requests;
     uint64_t updates,flow_us,longest,freezes,stale,source_gaps;
-    uint64_t before_socket,after_socket,mixed,unclassified,pre_us,post_us; } Timing;
+    uint64_t before_socket,after_socket,mixed,unclassified,pre_us,post_us,smoothed,settled; } Timing;
 static uint64_t now=100000, n, waits;
-static int jitter;
+static int jitter,cut;
+static uint64_t tick;
 uint64_t el_now(void) { return now; }
-uint64_t el_open(int role,const void *ip,size_t len) { jitter=getenv("TEST_JITTER")!=NULL; return 42; }
+uint64_t el_open(int role,const void *ip,size_t len) { jitter=getenv("TEST_JITTER")!=NULL; cut=getenv("INTERRUPT")!=NULL; return 42; }
 int el_start(void) { return 1; }
 void el_stop(void) {}
 int el_width(void) { return 1920; }
@@ -29,9 +30,10 @@ void el_status(int code) {}
 void el_link_report(const Timing *fast,const Timing *slow) { puts("unexpected test"); }
 void el_report(const Timing *t) {
     if(jitter) {
-        printf("batch=%llu peak=%llu over25=%llu over50=%llu requests=%llu\n",
+        printf("batch=%llu peak=%llu over25=%llu over50=%llu requests=%llu smoothed=%llu settled=%llu\n",
             (unsigned long long)t->burst,(unsigned long long)t->ingress_extra,
-            (unsigned long long)t->over_25,(unsigned long long)t->over_50,(unsigned long long)t->requests);
+            (unsigned long long)t->over_25,(unsigned long long)t->over_50,(unsigned long long)t->requests,
+            (unsigned long long)t->smoothed,(unsigned long long)t->settled);
         return;
     }
     if(t->queue_peak!=23000 || t->ingress_extra!=0 || t->loop_peak!=24000) puts("timing mismatch");
@@ -54,6 +56,12 @@ int el_recv(Packet *p) {
             .serial=(4294967296ULL+n*4000)*65536+n,.x=100+n,.y=80,.first=2};
         if(n==1) { p->first=1; p->count=1; p->events[0]=1; }
         if(n==95) { p->ack=1; p->count=1; p->events[0]=2; }
+        if(cut && n>=33) {
+            p->first=2; p->count=2;
+            p->events[0]=5; p->events[1]=1; p->events[2]=133; p->events[3]=80;
+            p->events[4]=5; p->events[5]=-1; p->events[6]=135; p->events[7]=80;
+            if(n==95) { p->count=3; p->events[8]=2; }
+        }
         return 1;
     }
     if(n==26 || (n==1 && waits==0) || (n==25 && waits<2)) return 0;
@@ -82,8 +90,16 @@ int el_recv(Packet *p) {
 int el_poll(int32_t *e,int us) {
     if(jitter) {
         if(n==95) { e[0]=7; return 1; }
-        const int gaps[]={131351,34000,69000,4000};
-        now+=gaps[waits++];
+        // Wake twice before the deadline and exactly at 4 and 8 milliseconds.
+        if(!cut && waits>0 && tick<4) {
+            const int step[]={3999,1,3999,1};
+            now+=step[tick++];
+            return 0;
+        }
+        const int gaps[]={131351,34000,69000,12000};
+        // Interrupt the first correction at 2 ms, before the next step.
+        now+=(cut && waits==1) ? 2000 : gaps[waits]-(tick ? 8000 : 0);
+        waits++; tick=0;
         return 0;
     }
     // Hold the receiver for 24 ms, then release 24 datagrams at once.

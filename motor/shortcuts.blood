@@ -17,6 +17,16 @@ priv fn bind_key(mut s: Session, source: u64, code: i32) -> bool {
     s.owners[j] > 1 || push(mut s.tx, 4, code)
 }
 
+priv fn word_key(win: bool, k: i32) -> bool {
+    // Backspace, forward Delete, horizontal words and vertical paragraphs.
+    if win { k == 8 || k == 46 || (k >= 37 && k <= 40) }
+    else { k == 51 || k == 117 || (k >= 123 && k <= 126) }
+}
+
+priv fn mac_shift(k: i32) -> bool {
+    k == 56 || k == 60
+}
+
 priv fn chord(mut s: Session, physical: i32) -> bool {
     // Keep the switcher open across repeated Tab and either Shift key.
     // Right Alt (often AltGr) and right Control remain physical modifiers.
@@ -31,15 +41,29 @@ priv fn chord(mut s: Session, physical: i32) -> bool {
             if !bind_key(mut s, 164, k + 1) { return false }
         }
         if ctrl {
-            let k = if physical == 9 && !alt { 59 } else { 55 }
+            let k = if physical == 9 && !alt { 59 }
+                else if word_key(true, physical) && !alt && s.bindings[165] == 0 &&
+                    s.bindings[91] == 0 && s.bindings[92] == 0 && s.bindings[163] == 0 { 58 }
+                else { 55 }
             if !bind_key(mut s, 162, k + 1) { return false }
         }
-    } else if s.bindings[55] != 0 && physical != 56 && physical != 60 {
-        // On Windows the app switcher is Alt+Tab, editing uses Ctrl.
-        let shift = s.bindings[56] != 0 || s.bindings[60] != 0
-        let dictation = shift && physical == 46
-        let vk = if physical == 48 || dictation { 164 } else { 162 }
-        if !bind_key(mut s, 55, vk + 1) { return false }
+    } else if !mac_shift(physical) {
+        let command = s.bindings[55] != 0 || s.command_paused
+        let option = s.bindings[58] != 0
+        if option {
+            let vk = if !command && word_key(false, physical) { 162 } else { 164 }
+            if !bind_key(mut s, 58, vk + 1) { return false }
+        }
+        if command {
+            // Command+Left/Right becomes plain Home/End. Keep the physical
+            // Command state across repeats and subsequent editing shortcuts.
+            s.command_paused = !option && (physical == 123 || physical == 124)
+            let shift = s.bindings[56] != 0 || s.bindings[60] != 0
+            let code = if s.command_paused { 0 }
+                else if physical == 48 || (shift && physical == 46) { 165 }
+                else { 163 }
+            if !bind_key(mut s, 55, code) { return false }
+        }
     }
     true
 }
@@ -56,7 +80,11 @@ fn commit_deferred(mut s: Session) -> bool {
 priv fn can_defer(s: Session, k: i32) -> bool {
     let candidate = if s.win { k == 91 || k == 92 } else { k == 58 }
     if s.dragging != 0 || !candidate { return false }
-    for n in s.owners { if n != 0 { return false } }
+    if s.command_paused { return false }
+    for i in 0..256 {
+        if !s.win && (i == 160 || i == 161) { continue }
+        if s.owners[i] != 0 { return false }
+    }
     true
 }
 
@@ -93,9 +121,21 @@ fn key(mut s: Session, physical: i32, down: bool) -> bool {
         }
         if !commit_deferred(mut s) { return false }
     }
-    if !down { return bind_key(mut s, source, 0) }
-    if trigger && s.deferred >= 0 { return launcher(mut s) }
-    if !commit_deferred(mut s) { return false }
+    let line = s.win && (k == 36 || k == 35)
+    if !down {
+        if !s.win && k == 55 { s.command_paused = false }
+        if !bind_key(mut s, source, 0) { return false }
+        if line { return bind_key(mut s, if k == 36 { 256 } else { 257 }, 0) }
+        return true
+    }
+    let shifted = !s.win && (s.bindings[56] != 0 || s.bindings[60] != 0)
+    if trigger && s.deferred >= 0 && !shifted { return launcher(mut s) }
+    // Resolve a deferred Option directly to Ctrl. A standalone Alt tap can
+    // activate the Windows menu before the first word selection.
+    if !s.win && s.deferred == 58 && word_key(false, k) {
+        s.deferred = -1
+        if !bind_key(mut s, 58, 163) { return false }
+    } else if (s.win || !mac_shift(k)) && !commit_deferred(mut s) { return false }
     if can_defer(s, k) {
         s.deferred = k
         s.launcher_used = false
@@ -110,6 +150,20 @@ fn key(mut s: Session, physical: i32, down: bool) -> bool {
         return modifier || push(mut s.tx, 4, current)
     }
     if !chord(mut s, k) { return false }
+    if line && s.bindings[164] == 0 && s.bindings[165] == 0 && s.bindings[163] == 0 &&
+        s.bindings[91] == 0 && s.bindings[92] == 0 {
+        let home = k == 36
+        if s.bindings[162] != 0 {
+            // Ctrl+Home/End traverses the document, including with Shift.
+            return bind_key(mut s, source, if home { 127 } else { 126 })
+        }
+        if !bind_key(mut s, if home { 256 } else { 257 }, 56) { return false }
+        return bind_key(mut s, source, if home { 124 } else { 125 })
+    }
+    if !s.win && (s.command_paused || s.bindings[55] != 0) &&
+        s.bindings[58] == 0 && k >= 123 && k <= 126 {
+        return bind_key(mut s, source, if k == 123 || k == 126 { 37 } else { 36 })
+    }
     bind_key(mut s, source, target + 1)
 }
 
@@ -246,5 +300,87 @@ test "a button resolves Windows as Command before the click" {
         assert s.tx.events[1] == 56 && s.tx.events[4] == 5
         assert key(mut s, 91, false)
         assert s.tx.count == 3 && s.tx.events[9] == -56
+    }
+}
+
+test "left Alt and Ctrl erase words in both directions, including held repeats" {
+    for modifier in [164i32, 162] {
+        for k in [8i32, 46] {
+            let s = Session { win: true, tx: Packet {} }
+            let code = if k == 8 { 52i32 } else { 118i32 }
+            assert key(mut s, modifier, true)
+            assert key(mut s, k, true)
+            assert s.owners[58] == 1 && s.owners[55] == 0
+            assert s.tx.events[4 * (s.tx.count - 1) + 1] == code
+            let before = s.tx.count
+            assert key(mut s, k, true) && s.tx.count == before + 1
+            assert s.tx.events[4 * before + 1] == code
+            assert key(mut s, modifier, false) && key(mut s, k, false)
+            for n in s.owners { assert n == 0 }
+        }
+    }
+}
+
+test "Ctrl Shift selects words and paragraphs then returns to Command C" {
+    for arrow in [37i32, 38, 39, 40] {
+        for shift in [160i32, 161] {
+            let s = Session { win: true, tx: Packet {} }
+            assert key(mut s, shift, true) && key(mut s, 162, true)
+            assert key(mut s, arrow, true)
+            assert s.owners[58] == 1 && s.owners[55] == 0
+            assert s.owners[56] + s.owners[60] == 1
+            assert s.owners[vk_to_mac(arrow).to_u64()] == 1
+            assert key(mut s, arrow, false) && key(mut s, shift, false)
+            assert key(mut s, 67, true) && s.owners[55] == 1 && s.owners[58] == 0
+            assert key(mut s, 67, false) && key(mut s, 162, false)
+            for n in s.owners { assert n == 0 }
+        }
+    }
+}
+
+test "Home and End select to line or document boundaries without leaking Command" {
+    for k in [36i32, 35] {
+        for doc in [true, false] {
+            let s = Session { win: true, tx: Packet {} }
+            if doc { assert key(mut s, 162, true) }
+            assert key(mut s, 161, true) && key(mut s, k, true)
+            let code = if doc {
+                if k == 36 { 126u64 } else { 125u64 }
+            } else if k == 36 { 123u64 } else { 124u64 }
+            assert s.owners[55] == 1 && s.owners[60] == 1 && s.owners[code] == 1
+            assert key(mut s, k, true)
+            assert key(mut s, k, false) && key(mut s, 161, false)
+            if doc { assert key(mut s, 162, false) }
+            for n in s.owners { assert n == 0 }
+        }
+    }
+}
+
+test "Mac Option selects and deletes words on Windows without a stray Alt tap" {
+    for k in [51i32, 117, 123, 124, 125, 126] {
+        for first in [58i32, 56] {
+            let s = Session { win: false, tx: Packet {} }
+            let second = if first == 58 { 60i32 } else { 58i32 }
+            assert key(mut s, first, true) && key(mut s, second, true)
+            assert key(mut s, k, true)
+            assert s.owners[162] == 1 && s.owners[mac_to_vk(k).to_u64()] == 1
+            assert key(mut s, k, false) && key(mut s, first, false) && key(mut s, second, false)
+            for i in 0..s.tx.count { assert s.tx.events[i * 4 + 1] != 165 }
+            for n in s.owners { assert n == 0 }
+        }
+    }
+}
+
+test "Mac Command arrows choose Windows line or document and resume copy" {
+    for k in [123i32, 124, 125, 126] {
+        let s = Session { win: false, tx: Packet {} }
+        assert key(mut s, 55, true) && key(mut s, 56, true) && key(mut s, k, true)
+        let code = if k == 123 || k == 126 { 36u64 } else { 35u64 }
+        assert s.owners[code] == 1 && s.owners[160] == 1
+        assert (s.owners[162] == 1) == (k >= 125)
+        assert key(mut s, k, false) && key(mut s, 56, false)
+        assert key(mut s, 8, true) && s.owners[162] == 1 && s.owners[67] == 1
+        assert key(mut s, 55, false) && key(mut s, 8, false)
+        for n in s.owners { assert n == 0 }
     }
 }

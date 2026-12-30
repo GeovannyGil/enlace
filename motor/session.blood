@@ -30,12 +30,16 @@ struct Session {
     queue_age: i32 = -1
     timing: Timing = Timing {}
     pending_motion: bool = false
+    remote_buttons: i32 = 0
+    recovery: Recovery = Recovery {}
     newest_x: i32 = 0
     newest_y: i32 = 0
     deferred: i32 = -1
     launcher_used: bool = false
     launcher_down: bool = false
-    bindings: [i32; 256] = [0; 256]
+    // Two virtual sources let Home and End share Command with physical keys.
+    bindings: [i32; 258] = [0; 258]
+    command_paused: bool = false
     owners: [i32; 256] = [0; 256]
 }
 
@@ -49,7 +53,8 @@ fn leave(mut s: Session) -> bool needs { Platform } {
     s.deferred = -1
     s.launcher_used = false
     s.launcher_down = false
-    s.bindings = [0; 256]
+    s.bindings = [0; 258]
+    s.command_paused = false
     s.owners = [0; 256]
     Platform.capture(0, crossing_y(s.peer, s.home, s.tx.y, s.remote_h, s.tx.height))
     s.dirty = true
@@ -180,6 +185,7 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
             link_sample(mut s.link.fixed, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
         }
     }
+    track_burst(mut s, p, now)
     s.queue_age = age
     s.last_rx = now
     s.seen = p.serial
@@ -210,6 +216,7 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
                 continue
             }
             Platform.release()
+            s.remote_buttons = 0
             s.receiving = true
             s.timing = Timing {}
             s.pace = Pacing {}
@@ -235,6 +242,8 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
             if kind == 4 {
                 Platform.inject(4, n - 1, down)
             } else if n <= 3 {
+                if down != 0 { s.remote_buttons += 1 }
+                else if s.remote_buttons > 0 { s.remote_buttons -= 1 }
                 Platform.inject(5, n, down)
             }
         }
@@ -315,7 +324,7 @@ fn session(id: u64, win: bool) needs { Platform } {
             if !receive(mut s, p, Platform.now()) { return }
         }
         if s.receiving && batch > s.timing.burst { s.timing.burst = batch }
-        flush_motion(mut s)
+        deliver_motion(mut s, Platform.now())
         now = Platform.now()
         flush_link(mut s, now)
         advance_link(mut s, now)

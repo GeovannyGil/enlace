@@ -1,0 +1,113 @@
+namespace motor
+
+// Only the live Mac receiver interpolates. No prediction, sleeps or FIFO.
+// A later report can supersede the target but never extend the deadline.
+@derive(Copy)
+struct Recovery {
+    changes: u64 = 0
+    burst: bool = false
+    deadline: u64 = 0
+    second: bool = false
+    x: i32 = 0
+    y: i32 = 0
+}
+
+fn track_burst(mut s: Session, p: Packet, now: u64) {
+    if s.win || !s.receiving || s.last_x < 0 || s.remote_buttons > 0 ||
+        p.count != 0 || p.sx != s.scroll_x || p.sy != s.scroll_y {
+        s.recovery = Recovery {}
+        return
+    }
+    if !s.pending_motion {
+        s.recovery.burst = now - s.last_rx >= 25000
+        s.recovery.changes = 0
+    }
+    if s.recovery.burst && (p.x != s.newest_x || p.y != s.newest_y) {
+        s.recovery.changes += 1
+    }
+}
+
+fn can_smooth(s: Session) -> bool {
+    if !s.recovery.burst || s.recovery.changes < 3 || s.win || s.remote_buttons != 0 ||
+        s.last_x < 0 || s.newest_x < 0 || s.newest_y < 0 ||
+        s.newest_x >= s.tx.width || s.newest_y >= s.tx.height { return false }
+    let dx = (s.newest_x - s.last_x).to_i64()
+    let dy = (s.newest_y - s.last_y).to_i64()
+    if dx*dx + dy*dy < 144 { return false }
+    let r = panel(s.home, s.last_x, s.last_y, s.tx.width, s.tx.height)
+    on_row(r, s.newest_y) && s.newest_x >= r.x && s.newest_x < r.x + r.w
+}
+
+fn deliver_motion(mut s: Session, now: u64) needs { Platform } {
+    if !s.receiving {
+        s.recovery = Recovery {}
+        return
+    }
+    if s.pending_motion {
+        if can_smooth(s) {
+            s.pending_motion = false
+            s.timing.smoothed += 1
+            s.recovery = Recovery { deadline: now + 8000, x: s.newest_x, y: s.newest_y }
+            position(mut s, s.last_x + (s.newest_x - s.last_x) / 2,
+                s.last_y + (s.newest_y - s.last_y) / 2)
+            return
+        }
+        // A refresh of the same position adds no information. New movement
+        // immediately takes precedence over an unfinished correction.
+        if s.recovery.deadline == 0 || s.recovery.x != s.newest_x || s.recovery.y != s.newest_y {
+            s.recovery = Recovery {}
+            flush_motion(mut s)
+            return
+        }
+        s.pending_motion = false
+    }
+    if s.recovery.deadline == 0 { return }
+    let x = s.recovery.x
+    let y = s.recovery.y
+    if now >= s.recovery.deadline {
+        s.recovery = Recovery {}
+        s.timing.settled += 1
+        position(mut s, x, y)
+    } else if !s.recovery.second && now + 4000 >= s.recovery.deadline {
+        s.recovery.second = true
+        position(mut s, s.last_x + (x - s.last_x) / 2, s.last_y + (y - s.last_y) / 2)
+    }
+}
+
+test "recovery requires delayed movement, never a heartbeat or an isolated position" {
+    let s = Session { win: false, receiving: true, last_rx: 1000, last_x: 10, last_y: 20,
+        newest_x: 50, newest_y: 20, tx: Packet { width: 1920, height: 1080 } }
+    let p = Packet { x: 50, y: 20 }
+    track_burst(mut s, p, 101000)
+    assert s.recovery.burst && s.recovery.changes == 0 && !can_smooth(s)
+    s.pending_motion = true
+    for i in 1..=3 {
+        p.x += 10
+        track_burst(mut s, p, 101000 + i)
+        s.newest_x = p.x
+        assert can_smooth(s) == (i == 3)
+    }
+    s.recovery.deadline = 109000
+    p.sy = 120
+    track_burst(mut s, p, 102000)
+    assert !can_smooth(s) && s.recovery.deadline == 0
+}
+
+test "normal motion, drags, Windows and vertical crossings remain immediate" {
+    let s = Session { win: false, receiving: true, last_x: 100, last_y: 850,
+        newest_x: 140, newest_y: 910, tx: Packet { width: 1920, height: 1980 } }
+    add_screen(mut s.home, Screen { w: 1920, h: 900, seam: true })
+    add_screen(mut s.home, Screen { w: 1440, h: 1080, y: 900, seam: true })
+    s.recovery = Recovery { changes: 8, burst: true }
+    assert !can_smooth(s)
+    s.newest_y = 860
+    assert can_smooth(s)
+    s.remote_buttons = 1
+    assert !can_smooth(s)
+    s.remote_buttons = 0
+    s.win = true
+    assert !can_smooth(s)
+    s.win = false
+    s.recovery.burst = false
+    assert !can_smooth(s)
+}

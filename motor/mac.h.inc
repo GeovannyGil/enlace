@@ -78,7 +78,7 @@ static uint64_t modifier(int k) {
         default: return 0;
     }
 }
-enum { TAG=0x454c4e31, USER_DATA=42, KEYCODE=9, DX=4, DY=5, POINT_Y=96, POINT_X=97 };
+enum { TAG=0x454c4e31, USER_DATA=42, AUTO_REPEAT=8, KEYCODE=9, DX=4, DY=5, POINT_Y=96, POINT_X=97 };
 static Ref event_callback(Ref proxy,uint32_t type,Ref e,void *user) {
     (void)proxy;(void)user;
     if(type>=0xfffffffeu) { done=1; return e; }
@@ -182,6 +182,7 @@ static void system_inject(int kind,int a,int b) {
         e=CGEventCreateMouseEvent(NULL,type,cursor,buttons[2]?1:buttons[3]?2:0);
     } else if(kind==4) {
         e=CGEventCreateKeyboardEvent(NULL,(uint16_t)a,b!=0);
+        if(e && b && key_repeat) CGEventSetIntegerValueField(e,AUTO_REPEAT,1);
     } else if(kind==5) {
         int type=a==1?1:a==2?3:25;
         e=CGEventCreateMouseEvent(NULL,type+!b,cursor,a-1);

@@ -32,7 +32,7 @@ typedef struct { int32_t kind,a,b; } Input;
 static volatile sig_atomic_t done;
 static int live, captured, width=1920, height=1080;
 #include "desktop.h"
-static int keys[256], buttons[4];
+static int keys[256], buttons[4], key_repeat;
 static Input queue[256];
 static unsigned head,tail;
 static uint8_t secret[hydro_secretbox_KEYBYTES];
@@ -85,7 +85,7 @@ typedef struct {
     uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered;
     uint64_t timestamps,queue_peak,ingress_extra,loop_peak,late_ingress,elapsed_us,over_25,over_50,requests;
     uint64_t updates,flow_us,longest,freezes,stale,source_gaps;
-    uint64_t before_socket,after_socket,mixed,unclassified,pre_us,post_us;
+    uint64_t before_socket,after_socket,mixed,unclassified,pre_us,post_us,smoothed,settled;
 } Timing;
 void el_report(const Timing *t) {
     printf("ENLACE RX | samples=%" PRIu64 " timed=%" PRIu64
@@ -95,10 +95,11 @@ void el_report(const Timing *t) {
            " queue_max_us=%" PRIu64 " ingress_extra_us=%" PRIu64
            " loop_max_us=%" PRIu64 " ingress_12ms=%" PRIu64
            " duration_ms=%" PRIu64 " ingress_25ms=%" PRIu64
-           " ingress_50ms=%" PRIu64 " pace_requests=%" PRIu64 "\n",
+           " ingress_50ms=%" PRIu64 " pace_requests=%" PRIu64
+           " smoothed=%" PRIu64 " settled=%" PRIu64 "\n",
            t->samples,t->numbered,t->gaps,t->delayed,t->excess,t->burst,t->inject_us,
            t->timestamps,t->queue_peak,t->ingress_extra,t->loop_peak,t->late_ingress,
-           t->elapsed_us/1000,t->over_25,t->over_50,t->requests);
+           t->elapsed_us/1000,t->over_25,t->over_50,t->requests,t->smoothed,t->settled);
 }
 static void print_flow(const char *mode,const Timing *t) {
     printf("ENLACE FLOW | mode=%s duration_ms=%" PRIu64 " updates=%" PRIu64
@@ -124,7 +125,7 @@ static void stop_link_timer(void) {
 }
 void el_status(int32_t code) {
     switch (code) {
-    case 1: puts("Enlace 0.6.0 connected. Cross the inner edge. Press F12 on the sender to return."); break;
+    case 1: puts("Enlace 0.7.0 connected. Cross the inner edge. Press F12 on the sender to return."); break;
     case 2: puts("No response for 500 ms. Returning to local control. Restart both peers."); break;
     case 3: puts("No peer after 60 s. Check the IP address, pairing key and firewall."); break;
     case 5:
@@ -154,7 +155,10 @@ void el_capture(int32_t enable,int32_t y) {
     puts(enable?"Remote control active. Press F12 to return.":"Local control.");
 }
 void el_inject(int32_t kind,int32_t a,int32_t b) {
-    if(kind==4 && a>=0 && a<256) keys[a]=b;
+    if(kind==4 && a>=0 && a<256) {
+        key_repeat=b && keys[a];
+        keys[a]=b;
+    }
     if(kind==5 && a>=1 && a<=3) buttons[a]=b;
     system_inject(kind,a,b);
 }

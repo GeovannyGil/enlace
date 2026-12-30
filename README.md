@@ -1,4 +1,4 @@
-# Enlace 0.6.0
+# Enlace 0.7.0
 
 Share a keyboard, mouse and trackpad between a Mac desktop on the left and a Windows desktop on the right. Move through the facing outer edge of either desktop to switch computers. Press **F12 on the sending keyboard** to return. On a Mac keyboard you may need Fn+F12.
 
@@ -8,7 +8,7 @@ Share a keyboard, mouse and trackpad between a Mac desktop on the left and a Win
 
 ## Updating from an earlier release
 
-Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.6.0 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
+Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.7.0 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
 
 ## Multiple displays
 
@@ -16,7 +16,7 @@ Use extended desktop mode and arrange the displays in the operating system setti
 
 For two stacked monitors on each side, the upper displays connect to each other and the lower displays connect to each other. The primary display can be in either row. Cross the left edge of either Windows monitor or the right edge of either Mac monitor. Entry height is proportional within the matching row. Move up or down to reach the other display on the same computer. Returning through the edge or pressing F12 uses the current row.
 
-With side-by-side displays, the internal edge stays local. Use the outer edge facing the other computer. Run 0.6.0 on both computers for layout-aware routing.
+With side-by-side displays, the internal edge stays local. Use the outer edge facing the other computer. Run 0.7.0 on both computers for layout-aware routing.
 
 ## Keyboard shortcuts
 
@@ -30,6 +30,18 @@ Local keyboards retain their normal behavior. These translations apply when cros
 | Start dictation | Shift+Alt+M → Command+Shift+M | Command+Shift+M → Shift+Alt+M |
 | Copy or paste | Ctrl+C/V → Command+C/V | Command+C/V → Ctrl+C/V |
 | Cycle tabs | Ctrl+Tab → Control+Tab | Control+Tab → Ctrl+Tab |
+
+### Editing text across systems
+
+| Action | From Windows to Mac | From Mac to Windows |
+|---|---|---|
+| Delete a word backward or forward | Left Alt or left Ctrl + Backspace/Delete → Option + Backspace/Forward Delete | Option + Backspace/Forward Delete → Ctrl + Backspace/Delete |
+| Move by word | Left Ctrl or left Alt + Left/Right → Option + Left/Right | Option + Left/Right → Ctrl + Left/Right |
+| Move by paragraph | Left Ctrl or left Alt + Up/Down → Option + Up/Down | Option + Up/Down → Ctrl + Up/Down |
+| Reach either end of the line | Home/End → Command + Left/Right | Command + Left/Right → Home/End |
+| Reach either end of the document | Ctrl + Home/End → Command + Up/Down | Command + Up/Down → Ctrl + Home/End |
+
+Add either Shift key to a movement shortcut to extend the selection. Shift + Up/Down extends by a visual line. Windows + Left/Right also sends Command + Left/Right to a Mac. Held keys follow the sender's repeat events. On a MacBook, Fn + Backspace normally produces Forward Delete. Editors, terminals and browsers can assign different actions to these shortcuts. Test with disposable text first.
 
 Hold Alt and press Tab repeatedly to cycle. Release Alt to select the app. macOS switches applications and may group several windows. Either Windows key followed by Space sends one Option+Space per Space press. Windows alone and other Windows key combinations still use Command. Right Ctrl stays Control on the Mac for terminal shortcuts. Alt+Space is also Option+Space. Option+Tab on a Mac keyboard sends Alt+Tab to Windows.
 
@@ -61,11 +73,17 @@ On Windows run
 
 6. Try crossing without held buttons or modifiers. The Windows mouse goes left to enter the Mac. The Mac trackpad goes right to enter Windows. After returning you can swipe straight back through the edge. During the first 90 ms near the seam, small reversals are ignored for switching screens. Test with an empty document before using important applications. To stop, return to local control and press Ctrl+C in the terminal. Restart both peers if the connection times out.
 
+### Burst smoothing
+
+When the Mac receives a burst of pointer movement after a gap, it can cover the remaining distance in up to two extra steps over a target of 8 ms. New movement takes priority. Clicks, drags, keyboard events, scrolling and display crossings bypass the correction. There is no extrapolation during a network gap.
+
+After returning, look for `smoothed` and `settled` in ENLACE RX. The first counts corrections started, the second counts corrections that reached their target before a new action replaced them. These counters describe the live receiver. The virtual benchmark still measures raw delivery.
+
 ### Measuring pauses
 
 Live Windows-to-Mac motion now uses a fixed 2 ms target interval. Adaptive pacing is confined to the benchmark. It cannot change live pointer behavior. The first position after idle, key transitions, clicks, drags and scrolls still bypass the interval.
 
-1. Start 0.6.0 on both machines. Cross to the Mac with the Windows mouse. Move continuously in circles for 20 seconds, then press F12 on Windows. The Mac prints `ENLACE RX` for actual input.
+1. Start 0.7.0 on both machines. Cross to the Mac with the Windows mouse. Move continuously in circles for 20 seconds, then press F12 on Windows. The Mac prints `ENLACE RX` for actual input.
 2. Stay on your local desktops for 24 seconds. Windows and the Mac now test the connection with virtual motion. The Mac prints two `ENLACE FLOW` lines. Crossing cancels the test. It runs once per launch after the first F12 return from at least 10 seconds of remote control.
 3. Compare `gaps_50ms` and `stale_ms` between the fixed and adaptive windows. Lower is better. If adaptive shows zero `pace_requests`, both windows used the same target interval. Repeat by restarting both peers. Keep network conditions similar and compare several runs before drawing conclusions.
 

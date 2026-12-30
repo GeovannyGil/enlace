@@ -26,6 +26,18 @@ with tempfile.TemporaryDirectory() as temp:
                                      env={**os.environ, "TEST_JITTER": "1"})
     print(jitter)
     assert jitter.splitlines() == [
-        "event 2 101 80", "event 2 132 80", "event 2 163 80", "event 2 194 80",
-        "batch=31 peak=127351 over25=3 over50=2 requests=0",
+        "event 2 101 80",
+        "event 2 116 80", "event 2 124 80", "event 2 132 80",
+        "event 2 147 80", "event 2 155 80", "event 2 163 80",
+        "event 2 178 80", "event 2 186 80", "event 2 194 80",
+        "batch=31 peak=127351 over25=3 over50=2 requests=0 smoothed=3 settled=3",
+    ]
+
+    cut = subprocess.check_output([exe, "mac", "127.0.0.1"], cwd=pkg, text=True, timeout=5,
+                                  env={**os.environ, "TEST_JITTER": "1", "INTERRUPT": "1"})
+    print(cut)
+    assert cut.splitlines() == [
+        "event 2 101 80", "event 2 116 80", "event 2 133 80", "event 5 1 1",
+        "event 2 135 80", "event 5 1 0", "event 2 163 80", "event 2 194 80",
+        "batch=31 peak=127351 over25=2 over50=2 requests=0 smoothed=1 settled=0",
     ]

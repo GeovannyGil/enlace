@@ -12,6 +12,8 @@ Blood matches exposed panels by vertical rank when their counts agree. It maps h
 
 Windows rearms the left edge when it successfully parks the returning cursor ten pixels inside the display. The next report can cross directly, including a leftward move to one pixel from the left edge. The Mac requires rightward motion to cross its right edge. On entry, a short reversal at the seam cannot cancel the crossing for the first 90 ms or until the pointer is at least 24 pixels inside the destination, whichever comes first. F12 and explicit releases bypass this guard.
 
+The editing profile changes left Ctrl to Option for word and paragraph navigation and deletion on macOS. Matching keys in the other direction resolve deferred Option directly to Ctrl. Plain Home and End temporarily own Command through two virtual bindings. In the other direction, the router suspends Ctrl while physical Command selects a line boundary with a horizontal arrow. Shift remains independent and releases use the stored binding. Repeated key-down transitions are tagged as repeats in Quartz.
+
 The switcher translates the held modifier before sending Tab. Repeated Tab and Shift transitions preserve the switcher, while a different chord restores ordinary behavior. The profile uses physical key positions and makes no assumptions about the active application. See [shortcuts.blood](motor/shortcuts.blood).
 
 ## Transport
@@ -22,9 +24,15 @@ Each 72-byte little-endian header precedes up to 16 outstanding transitions of 1
 
 Windows transmits the first pointer position after idle immediately. During ordinary continuous motion it combines pointer-only reports within 2 ms of a previous motion transmission. Each delta updates the absolute position, even near screen edges. When movement stops the next due send includes the final position. Clicks, keys, drags, scrolling and screen changes bypass the rate limit. Unacknowledged transitions normally retry after about 6 ms. After movement stops, two state refreshes are scheduled about 4 and 8 ms apart. The idle heartbeat interval is 50 ms. Missed packets, OS scheduling and timers can change these timings. A full input queue, exhausted transition window or 500 ms without valid traffic ends the session. The receiver attempts to release pressed keys and buttons on shutdown.
 
+### Live burst recovery in 0.7.0
+
+After at least 25 ms between accepted packets, the Mac looks for three or more changes of position in one nonblocking drain. A pointer-only jump of at least 12 points within one display qualifies. The receiver posts the midpoint immediately, moves halfway through the remaining distance at 4 ms and posts the exact destination at 8 ms. These deadlines are checked by the existing loop. A late wake skips obsolete steps. Timing is subject to OS scheduling and display refresh.
+
+Fresh movement supersedes the unposted steps. A repeated refresh of the same target leaves the deadline intact. Input transitions, drags, scroll changes and exit cancel the correction. No future positions are inferred. A gap before arrival is still a gap. The effect on visible motion needs hardware testing.
+
 ### Fixed motion pacing in 0.5.1
 
-Live Windows-to-Mac motion uses the 2 ms target interval. Version 0.5.1 confines adaptive pacing to the comparison below. Older peers can still receive acknowledgements for control messages, but pacing requests cannot slow live motion. There is no motion prediction or intentional playback delay.
+Live Windows-to-Mac motion uses the 2 ms target interval. Version 0.5.1 confines adaptive pacing to the comparison below. Older peers can still receive acknowledgements for control messages, but pacing requests cannot slow live motion. The sender adds no prediction or playback delay.
 
 During the adaptive benchmark phases, three arrivals with at least 12 ms of estimated excess delay within a 500 ms window can trigger slower reporting. This requires valid socket timestamps. The receiver sends reliable transition kind 8, code 8, only when its own transition queue is empty, at most once every 750 ms. The Windows sender checks the request acknowledges the current adaptive window. The target interval increases from 2 to 8 ms for one second at a time. Renewals can extend it. A crossing cancels the test and resets the pacing state.
 
@@ -42,6 +50,8 @@ The sequence field contains relative transmission time in microseconds and a rol
 | seq_gaps | Skipped sequence numbers, including reordering and drops |
 | delays_12ms | Receive intervals at least 12 ms longer than the corresponding send interval |
 | extra_max_us | Largest excess between application read intervals and remote send intervals |
+| smoothed | Same-display burst corrections started on the Mac |
+| settled | Corrections reaching the final scheduled step before interruption |
 | batch_max | Largest batch read during reception, including authenticated duplicates |
 | inject_max_us | Longest pointer posting call, excluding display refresh |
 | timestamps | Number of usable socket timestamps. If zero, ignore both socket fields |
@@ -59,7 +69,7 @@ A high ingress value with a small local queue is consistent with delayed deliver
 
 Use 0.5.1 or later on both peers for the full report. The first Windows F12 return after 10 seconds or more of uninterrupted remote control starts the comparison. Local control returns immediately. Windows sends authenticated updates over the existing socket for four six-second phases, in fixed, adaptive, adaptive, fixed order. The fixed target is 2 ms. The adaptive phases reproduce the 2 ms baseline and temporary 8 ms backoff used for live input in 0.5.0. Reliable kind 7 codes 11 through 15 mark the boundaries. Both timers use the Windows 1 ms precision request. Crossing cancels the test. There is no automatic change to future settings.
 
-Each new serial represents a new virtual position under continuous motion. The Mac counts only the latest position after each receive batch, as in the live motion loop. The phase marker closes the previous interval. A burst delivering 30 queued positions in one batch counts as one update. No test coordinates or input events are posted to the OS. The clock is local to the receiver, so no clock synchronization is needed.
+Each new serial represents a new virtual position under continuous motion. The Mac counts only the latest position after each receive batch, before any live recovery steps. The phase marker closes the previous interval. A burst delivering 30 queued positions in one batch counts as one update. No test coordinates or input events are posted to the OS. The clock is local to the receiver, so no clock synchronization is needed.
 
 | ENLACE FLOW field | Meaning |
 |---|---|
