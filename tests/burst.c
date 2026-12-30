@@ -8,7 +8,8 @@ typedef struct {
     int32_t width,height,x,y,sx,sy,events[64];
 } Packet;
 typedef struct { uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered,timestamps,queue_peak,ingress_extra,loop_peak,late_ingress,elapsed_us,over_25,over_50,requests;
-    uint64_t updates,flow_us,longest,freezes,stale,source_gaps; } Timing;
+    uint64_t updates,flow_us,longest,freezes,stale,source_gaps;
+    uint64_t before_socket,after_socket,mixed,unclassified,pre_us,post_us; } Timing;
 static uint64_t now=100000, n, waits;
 static int jitter;
 uint64_t el_now(void) { return now; }

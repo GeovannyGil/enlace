@@ -11,6 +11,8 @@ struct LinkCheck {
     controlled: Timing = Timing {}
     pending: bool = false
     delivered: u64 = 0
+    arrival_known: bool = false
+    until_arrival: u64 = 0
 }
 
 fn adaptive(phase: i32) -> bool {
@@ -70,7 +72,6 @@ fn link_marker(mut s: Session, code: i32, now: u64) needs { Platform } {
         Platform.status(5)
     } else {
         // The marker closes the preceding interval, even after a burst.
-        s.link.pending = true
         flush_link(mut s, now)
     }
     if phase == 2 || phase == 4 { s.pace = Pacing {} }

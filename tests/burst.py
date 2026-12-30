@@ -27,5 +27,5 @@ with tempfile.TemporaryDirectory() as temp:
     print(jitter)
     assert jitter.splitlines() == [
         "event 2 101 80", "event 2 132 80", "event 2 163 80", "event 2 194 80",
-        "transition 8 8", "batch=31 peak=127351 over25=3 over50=2 requests=1",
+        "batch=31 peak=127351 over25=3 over50=2 requests=0",
     ]

@@ -11,12 +11,40 @@ fn flow_gap(mut t: Timing, dt: u64) {
     if dt > 16667 { t.stale += dt - 16667 }
 }
 
+// Record only the first accepted packet in each drain. Later packets may
+// arrive during the drain and cannot explain the preceding gap.
+fn first_arrival(mut link: LinkCheck, now: u64, age: i32) {
+    if link.pending { return }
+    link.pending = true
+    link.arrival_known = age >= 0
+    link.until_arrival = 0
+    if age < 0 { return }
+    let elapsed = now - link.delivered
+    // If it was already queued at the previous flush, all elapsed time
+    // since that flush belongs after the socket timestamp.
+    if elapsed > age.to_u64() { link.until_arrival = elapsed - age.to_u64() }
+}
+
+fn account_gap(mut t: Timing, dt: u64, known: bool, before: u64) {
+    flow_gap(mut t, dt)
+    if dt < 50000 { return }
+    if !known || before > dt {
+        t.unclassified += 1
+        return
+    }
+    t.pre_us += before
+    t.post_us += dt - before
+    if before >= dt - dt / 5 { t.before_socket += 1 }
+    else if before <= dt / 5 { t.after_socket += 1 }
+    else { t.mixed += 1 }
+}
+
 fn flush_link(mut s: Session, now: u64) {
     if s.win || s.link.phase == 0 || !s.link.pending { return }
     if adaptive(s.link.phase) {
-        flow_gap(mut s.link.controlled, now - s.link.delivered)
+        account_gap(mut s.link.controlled, now - s.link.delivered, s.link.arrival_known, s.link.until_arrival)
     } else {
-        flow_gap(mut s.link.fixed, now - s.link.delivered)
+        account_gap(mut s.link.fixed, now - s.link.delivered, s.link.arrival_known, s.link.until_arrival)
     }
     s.link.delivered = now
     s.link.pending = false
@@ -67,4 +95,30 @@ test "motion, retries and control signals do not request duplicate sends" {
     assert !duplicate_input(p, 3)
     assert push(mut p, 5, -1)
     assert duplicate_input(p, 3) && !duplicate_input(p, 4)
+}
+
+test "a burst attributes the long gap to the first arrival despite 30 newer samples" {
+    let s = Session { win: false, tx: Packet {}, link: LinkCheck { phase: 1, delivered: 1000 } }
+    first_arrival(mut s.link, 101000, 98000)
+    for i in 0..30 { first_arrival(mut s.link, 101000 + i, 0) }
+    flush_link(mut s, 106000)
+    assert s.link.fixed.after_socket == 1 && s.link.fixed.post_us == 103000
+    first_arrival(mut s.link, 205000, 1000)
+    flush_link(mut s, 206000)
+    assert s.link.fixed.before_socket == 1 && s.link.fixed.pre_us == 100000
+    first_arrival(mut s.link, 277000, 35000)
+    flush_link(mut s, 278000)
+    first_arrival(mut s.link, 349000, -1)
+    flush_link(mut s, 350000)
+    assert s.link.fixed.mixed == 1 && s.link.fixed.unclassified == 1
+    assert s.link.fixed.freezes == 4 && s.link.fixed.updates == 4
+    assert s.link.fixed.pre_us + s.link.fixed.post_us == 277000
+}
+
+test "a packet queued before the last flush counts only the current delay" {
+    let s = Session { win: false, tx: Packet {}, link: LinkCheck { phase: 2, delivered: 50000 } }
+    first_arrival(mut s.link, 100000, 74000)
+    flush_link(mut s, 100000)
+    assert s.link.controlled.after_socket == 1 && s.link.controlled.post_us == 50000
+    assert s.link.controlled.pre_us == 0
 }

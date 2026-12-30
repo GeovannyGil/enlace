@@ -84,6 +84,7 @@ typedef struct {
     uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered;
     uint64_t timestamps,queue_peak,ingress_extra,loop_peak,late_ingress,elapsed_us,over_25,over_50,requests;
     uint64_t updates,flow_us,longest,freezes,stale,source_gaps;
+    uint64_t before_socket,after_socket,mixed,unclassified,pre_us,post_us;
 } Timing;
 void el_report(const Timing *t) {
     printf("ENLACE RX | samples=%" PRIu64 " timed=%" PRIu64
@@ -102,9 +103,14 @@ static void print_flow(const char *mode,const Timing *t) {
     printf("ENLACE FLOW | mode=%s duration_ms=%" PRIu64 " updates=%" PRIu64
            " gaps_50ms=%" PRIu64 " worst_us=%" PRIu64 " stale_ms=%" PRIu64
            " source_50ms=%" PRIu64 " ingress_50ms=%" PRIu64
-           " stamps=%" PRIu64 " pace_requests=%" PRIu64 "\n",
+           " stamps=%" PRIu64 " pace_requests=%" PRIu64
+           " before_socket=%" PRIu64 " after_socket=%" PRIu64
+           " mixed=%" PRIu64 " unknown=%" PRIu64
+           " before_ms=%" PRIu64 " after_ms=%" PRIu64 "\n",
            mode,t->flow_us/1000,t->updates,t->freezes,t->longest,t->stale/1000,
-           t->source_gaps,t->over_50,t->timestamps,t->requests);
+           t->source_gaps,t->over_50,t->timestamps,t->requests,
+           t->before_socket,t->after_socket,t->mixed,t->unclassified,
+           t->pre_us/1000,t->post_us/1000);
 }
 void el_link_report(const Timing *fixed,const Timing *controlled) {
     print_flow("fixed",fixed);
@@ -117,7 +123,7 @@ static void stop_link_timer(void) {
 }
 void el_status(int32_t code) {
     switch (code) {
-    case 1: puts("Enlace 0.5.0 connected. Cross the inner edge. Press F12 on the sender to return."); break;
+    case 1: puts("Enlace 0.5.1 connected. Cross the inner edge. Press F12 on the sender to return."); break;
     case 2: puts("No response for 500 ms. Returning to local control. Restart both peers."); break;
     case 3: puts("No peer after 60 s. Check the IP address, pairing key and firewall."); break;
     case 5:

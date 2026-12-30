@@ -20,6 +20,8 @@ static void system_wait(int us) {
     int ms=(int)((el_now()-start_us)/1000);
     if(role_id==1 && !step && ms>=100) { step++; enqueue(1,540,0); }
     if(role_id==1 && step==1 && ms>=10300) { step++; enqueue(6,540,0); }
+    // Hold the Mac receiver while Windows is still sending.
+    if(role_id==2 && !step && ms>=12000) { step++; usleep(81000); }
     if(ms>=35300) done=1;
 }
 #endif
@@ -61,8 +63,13 @@ static void system_wait(int us) {
         fields = {k:int(v) for k,v in re.findall(r"(\w+)=(\d+)", line)}
         assert 11500 < fields["duration_ms"] < 12500
         assert fields["updates"] > 500 and fields["stamps"] > 0
+        assert sum(fields[k] for k in ("before_socket","after_socket","mixed","unknown")) == fields["gaps_50ms"]
         modes[mode] = fields
     assert modes["fixed"]["pace_requests"] == 0
+    assert modes["fixed"]["after_socket"] >= 1
+    assert modes["fixed"]["after_ms"] >= 65
+    assert modes["adaptive"]["before_socket"] >= 3
+    assert modes["adaptive"]["before_ms"] >= 170
     assert modes["adaptive"]["pace_requests"] > 0
     assert modes["adaptive"]["gaps_50ms"] >= 3
     assert modes["adaptive"]["stale_ms"] >= 145

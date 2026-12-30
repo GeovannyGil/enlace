@@ -16,11 +16,11 @@ Each 72-byte little-endian header precedes up to 16 outstanding transitions of 1
 
 Windows transmits the first pointer position after idle immediately. During ordinary continuous motion it combines pointer-only reports within 2 ms of a previous motion transmission. Each delta updates the absolute position, even near screen edges. When movement stops the next due send includes the final position. Clicks, keys, drags, scrolling and screen changes bypass the rate limit. Unacknowledged transitions normally retry after about 6 ms. After movement stops, two state refreshes are scheduled about 4 and 8 ms apart. The idle heartbeat interval is 50 ms. Missed packets, OS scheduling and timers can change these timings. A full input queue, exhausted transition window or 500 ms without valid traffic ends the session. The receiver attempts to release pressed keys and buttons on shutdown.
 
-### Adaptive pacing in 0.4.3
+### Fixed motion pacing in 0.5.1
 
-The Mac counts changing positions with at least 12 ms of estimated excess arrival time and no outstanding transitions in that datagram. Three such arrivals within a 500 ms window can request a brief reduction in traffic. This requires valid socket timestamps. The receiver sends reliable transition kind 8, code 8, only when its own transition queue is empty, at most once every 750 ms. The Windows sender checks that the request acknowledges the current crossing and applies it once.
+Live Windows-to-Mac motion uses the 2 ms target interval. Version 0.5.1 confines adaptive pacing to the comparison below. Older peers can still receive acknowledgements for control messages, but pacing requests cannot slow live motion. There is no motion prediction or intentional playback delay.
 
-For one second after a request, the interval between ordinary Windows motion reports increases from 2 to 8 ms. Renewals can extend it. The first position after idle and input transitions remain immediate. A pending position supersedes the post-motion refresh. A crossing resets the state. The tradeoff is up to 6 ms of additional intentional spacing during backoff. A receiver cannot recover positions while packets are still in flight. This experiment targets queued traffic and does not predict movement.
+During the adaptive benchmark phases, three arrivals with at least 12 ms of estimated excess delay within a 500 ms window can trigger slower reporting. This requires valid socket timestamps. The receiver sends reliable transition kind 8, code 8, only when its own transition queue is empty, at most once every 750 ms. The Windows sender checks the request acknowledges the current adaptive window. The target interval increases from 2 to 8 ms for one second at a time. Renewals can extend it. A crossing cancels the test and resets the pacing state.
 
 ### Wireless delivery in 0.4.1
 
@@ -45,13 +45,13 @@ The sequence field contains relative transmission time in microseconds and a rol
 | ingress_12ms | Intervals with at least 12 ms of excess at socket arrival, estimated from consecutive valid timestamps |
 | duration_ms | Elapsed time across receiver intervals, including idle time |
 | ingress_25ms, ingress_50ms | Nested counts of intervals with at least 25 or 50 ms of excess arrival time |
-| pace_requests | Requests sent by the Mac to temporarily reduce motion traffic |
+| pace_requests | Always zero for live input in 0.5.1. Kept for comparisons with older versions |
 
 A high ingress value with a small local queue is consistent with delayed delivery before the socket timestamp. A high queue and a long loop suggest receiver scheduling or processing. These maxima can occur at different times. Driver batching and clock adjustments affect estimates. The metrics cannot prove a Wi-Fi cause or identify delays before capture. Compare equivalent 20-second movements, screen settings and polling rates on Wi-Fi and Ethernet when possible.
 
 ## Virtual motion benchmark
 
-Both peers must run 0.5.0. The first Windows F12 return after 10 seconds or more of uninterrupted remote control starts the comparison. Local control returns immediately. Windows sends authenticated updates over the existing socket for four six-second phases, in fixed, adaptive, adaptive, fixed order. The fixed target is 2 ms. The adaptive phases use the same 2 ms baseline, threshold, feedback and temporary 8 ms backoff as live input. Reliable kind 7 codes 11 through 15 mark the boundaries. Both timers use the Windows 1 ms precision request. Crossing cancels the test. There is no automatic change to future settings.
+Use 0.5.1 on both peers for the full report. The first Windows F12 return after 10 seconds or more of uninterrupted remote control starts the comparison. Local control returns immediately. Windows sends authenticated updates over the existing socket for four six-second phases, in fixed, adaptive, adaptive, fixed order. The fixed target is 2 ms. The adaptive phases reproduce the 2 ms baseline and temporary 8 ms backoff used for live input in 0.5.0. Reliable kind 7 codes 11 through 15 mark the boundaries. Both timers use the Windows 1 ms precision request. Crossing cancels the test. There is no automatic change to future settings.
 
 Each new serial represents a new virtual position under continuous motion. The Mac counts only the latest position after each receive batch, as in the live motion loop. The phase marker closes the previous interval. A burst delivering 30 queued positions in one batch counts as one update. No test coordinates or input events are posted to the OS. The clock is local to the receiver, so no clock synchronization is needed.
 
@@ -66,8 +66,14 @@ Each new serial represents a new virtual position under continuous motion. The M
 | ingress_50ms | At least 50 ms of excess time at socket arrival compared with send intervals |
 | stamps | Number of valid socket timestamps. Zero means ingress measurements are unavailable |
 | pace_requests | Requests for slower reporting. If zero, adaptive and fixed have the same target rate |
+| before_socket | Gaps of 50 ms or more with at least 80% of the wait before the first accepted packet reached the socket |
+| after_socket | Gaps of 50 ms or more with at least 80% of the wait after that arrival |
+| mixed, unknown | Other long gaps with a usable timestamp, and those without one |
+| before_ms, after_ms | Total estimated time in each segment of all timestamped gaps of 50 ms or more, including mixed gaps |
 
-Prefer fewer long gaps and less stale time over a single best or worst sample. If the windows differ in duration, compare counts per second and stale time divided by duration. The three gap metrics can overlap. They are not interchangeable. A display refresh is not directly observed. One run cannot isolate a radio, network, driver or application cause. Compare several runs with the same equipment and conditions. The Linux loopback fixture introduces three controlled 68 ms stalls only during the adaptive phase to test detection, not to compare performance.
+For each batch, the first valid packet explains when fresh data was first available, even if the last packet determines the position to deliver. Estimate its arrival by subtracting the socket queue age from the read time. If the packet was queued before the previous flush, count only time since that flush. The four categories sum to `gaps_50ms`. The 80% cutoff is a descriptive heuristic. The totals use the full gap, while `stale_ms` uses time beyond a frame budget across all intervals. Sender scheduling, packet drops, Wi-Fi and drivers can all contribute to the first segment. The second includes local scheduling, draining and processing. Neither includes screen refresh.
+
+Prefer fewer long gaps and less stale time over a single best or worst sample. If the windows differ in duration, compare counts per second and stale time divided by duration. The three gap metrics can overlap. They are not interchangeable. A display refresh is not directly observed. One run cannot isolate a radio, network, driver or application cause. Compare several runs with the same equipment and conditions. The Linux loopback fixture pauses the receiver for 81 ms in the fixed phase and delays three sends by 68 ms each in the adaptive phase. These synthetic faults test classification. They do not measure relative performance.
 
 ## Selective redundancy
 

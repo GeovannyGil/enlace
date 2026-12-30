@@ -73,7 +73,7 @@ fn local(mut s: Session, e: Input) -> bool needs { Platform } {
         s.tx.y = scale(e.a, s.tx.height, s.remote_h)
         s.tx.sx = 0
         s.tx.sy = 0
-        s.pace = Pacing { entry_id: s.tx.first + s.tx.count }
+        s.pace = Pacing {}
         s.sending = true
         s.dirty = true
         Platform.capture(1, e.a)
@@ -160,14 +160,10 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
     let age = Platform.socket_delay()
     if s.receiving {
         observe(mut s.timing, s.seen, p.serial, now - s.last_rx)
-        let late = s.timing.late_ingress
         sample_socket(mut s.timing, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
-        if s.timing.late_ingress > late && p.count == 0 && (p.x != s.newest_x || p.y != s.newest_y) {
-            late_motion(mut s, now)
-        }
     }
     if !s.win && s.link.phase != 0 {
-        s.link.pending = true
+        first_arrival(mut s.link, now, age)
         if adaptive(s.link.phase) {
             let late = s.link.controlled.late_ingress
             link_sample(mut s.link.controlled, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
@@ -270,7 +266,7 @@ fn transmit_due(s: Session, now: u64) -> bool {
 fn transmitted(mut s: Session, now: u64) {
     if s.motion_waiting {
         s.motion_waiting = false
-        s.motion_due = now + motion_period(s.pace, now)
+        s.motion_due = now + 2000
     } else if !s.dirty && s.refresh > 0 {
         s.refresh -= 1
     }

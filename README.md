@@ -1,4 +1,4 @@
-# Enlace 0.5.0
+# Enlace 0.5.1
 
 Share a keyboard, mouse and trackpad between a Mac on the left and a Windows PC on the right. Move through the inner edge to switch computers. Press **F12 on the sending keyboard** to return. On a Mac keyboard you may need Fn+F12.
 
@@ -8,7 +8,7 @@ Share a keyboard, mouse and trackpad between a Mac on the left and a Windows PC 
 
 ## Updating from an earlier release
 
-Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.5.0 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
+Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.5.1 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
 
 ## Keyboard shortcuts
 
@@ -55,9 +55,13 @@ On Windows run
 
 ### Measuring pauses
 
-1. Start 0.5.0 on both machines. Cross to the Mac with the Windows mouse. Move continuously in circles for 20 seconds, then press F12 on Windows. The Mac prints `ENLACE RX` for actual input.
+Live Windows-to-Mac motion now uses a fixed 2 ms target interval. Adaptive pacing is confined to the benchmark. It cannot change live pointer behavior. The first position after idle, key transitions, clicks, drags and scrolls still bypass the interval.
+
+1. Start 0.5.1 on both machines. Cross to the Mac with the Windows mouse. Move continuously in circles for 20 seconds, then press F12 on Windows. The Mac prints `ENLACE RX` for actual input.
 2. Stay on your local desktops for 24 seconds. Windows and the Mac now test the connection with virtual motion. The Mac prints two `ENLACE FLOW` lines. Crossing cancels the test. It runs once per launch after the first F12 return from at least 10 seconds of remote control.
 3. Compare `gaps_50ms` and `stale_ms` between the fixed and adaptive windows. Lower is better. If adaptive shows zero `pace_requests`, both windows used the same target interval. Repeat by restarting both peers. Keep network conditions similar and compare several runs before drawing conclusions.
+
+For each gap of at least 50 ms, the Mac estimates how much time passed before the first usable packet reached the socket and how much elapsed afterward. Compare `before_ms` and `after_ms`. Missing timestamps are counted separately as `unknown`.
 
 The benchmark measures when a new position would be ready for delivery. Actual mouse capture, cursor posting and display refresh are outside this benchmark. See [the measurement guide](DESIGN.md#virtual-motion-benchmark) for interpretation. Only aggregate counts and timings are printed.
 

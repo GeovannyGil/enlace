@@ -33,6 +33,12 @@ struct Timing {
     freezes: u64 = 0
     stale: u64 = 0
     source_gaps: u64 = 0
+    before_socket: u64 = 0
+    after_socket: u64 = 0
+    mixed: u64 = 0
+    unclassified: u64 = 0
+    pre_us: u64 = 0
+    post_us: u64 = 0
 }
 
 fn observe(mut t: Timing, prev: u64, next: u64, dt: u64) {
