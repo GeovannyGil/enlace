@@ -44,10 +44,8 @@ priv fn chord(mut s: Session, physical: i32) -> bool {
     true
 }
 
-// A standalone Windows key is a launcher gesture. Defer only this
-// ambiguous modifier until a chord, button, scroll, or key-up resolves it.
-// In the reverse direction, do the same for Option to avoid an Alt tap
-// activating the Windows menu before a standalone Windows-key gesture.
+// Defer Windows or left Option until the next input distinguishes the
+// launcher chord from an ordinary modifier gesture.
 fn commit_deferred(mut s: Session) -> bool {
     let k = s.deferred
     if k < 0 { return true }
@@ -56,19 +54,22 @@ fn commit_deferred(mut s: Session) -> bool {
 }
 
 priv fn can_defer(s: Session, k: i32) -> bool {
-    if s.dragging != 0 || k != (if s.win { 91 } else { 58 }) { return false }
+    let candidate = if s.win { k == 91 || k == 92 } else { k == 58 }
+    if s.dragging != 0 || !candidate { return false }
     for n in s.owners { if n != 0 { return false } }
     true
 }
 
 priv fn launcher(mut s: Session) -> bool {
-    s.deferred = -1
+    s.launcher_down = true
+    s.launcher_used = true
     if s.win {
         // Option down, Tab down, Tab up, Option up in one reliable frame.
         return push(mut s.tx, 4, 59) && push(mut s.tx, 4, 49) &&
             push(mut s.tx, 4, -49) && push(mut s.tx, 4, -59)
     }
-    push(mut s.tx, 4, 92) && push(mut s.tx, 4, -92)
+    push(mut s.tx, 4, 92) && push(mut s.tx, 4, 33) &&
+        push(mut s.tx, 4, -33) && push(mut s.tx, 4, -92)
 }
 
 fn key(mut s: Session, physical: i32, down: bool) -> bool {
@@ -78,16 +79,26 @@ fn key(mut s: Session, physical: i32, down: bool) -> bool {
         else if s.win && physical == 16 { 160 }
         else { physical }
     let source = k.to_u64()
+    let trigger = if s.win { k == 32 } else { k == 48 }
+    // Consume repeats and the matching key-up even if the modifier went up first.
+    if trigger && s.launcher_down {
+        if !down { s.launcher_down = false }
+        return true
+    }
     if s.deferred == k {
         if down { return true }
-        if s.win { return launcher(mut s) }
+        if s.launcher_used {
+            s.deferred = -1
+            return true
+        }
         if !commit_deferred(mut s) { return false }
     }
     if !down { return bind_key(mut s, source, 0) }
-    if !s.win && s.deferred == 58 && k == 48 { return launcher(mut s) }
+    if trigger && s.deferred >= 0 { return launcher(mut s) }
     if !commit_deferred(mut s) { return false }
     if can_defer(s, k) {
         s.deferred = k
+        s.launcher_used = false
         return true
     }
     let target = translate(s.win, k)
@@ -166,24 +177,41 @@ test "Ctrl and AltGr do not trigger app switching" {
     for n in s.owners { assert n == 0 }
 }
 
-test "a Windows tap opens Raycast with Option Tab, Windows C remains Command C" {
+test "Windows alone is Command and Windows C remains Command C" {
     let s = Session { win: true, tx: Packet {} }
     assert key(mut s, 91, true) && key(mut s, 91, true)
     assert s.tx.count == 0
     assert key(mut s, 91, false)
     assert key(mut s, 91, true) && key(mut s, 67, true)
     assert key(mut s, 67, false) && key(mut s, 91, false)
-    let expected: [i32; 8] = [59,49,-49,-59,56,9,-9,-56]
+    let expected: [i32; 6] = [56,-56,56,9,-9,-56]
     assert s.tx.count == expected.len()
     for i in 0..expected.len() { assert s.tx.events[i * 4 + 1] == expected[i] }
     for n in s.owners { assert n == 0 }
 }
 
-test "Option Tab sends just the Windows key without Alt" {
+test "Windows Space opens Raycast once per press in either release order" {
+    for win in [91i32, 92] {
+        let s = Session { win: true, tx: Packet {} }
+        assert key(mut s, win, true) && key(mut s, 32, true)
+        assert key(mut s, 32, true) && key(mut s, 32, false)
+        assert key(mut s, 32, true) && key(mut s, win, false)
+        assert key(mut s, 32, true) && key(mut s, 32, false)
+        assert key(mut s, 32, true) && key(mut s, 32, false)
+        let expected: [i32; 10] = [59,49,-49,-59,59,49,-49,-59,50,-50]
+        assert s.tx.count == expected.len()
+        for i in 0..expected.len() { assert s.tx.events[i * 4 + 1] == expected[i] }
+        for n in s.owners { assert n == 0 }
+    }
+}
+
+test "Option Tab sends Windows Space without Alt and restores normal Option" {
     let s = Session { win: false, tx: Packet {} }
     assert key(mut s, 58, true) && key(mut s, 48, true)
-    assert key(mut s, 48, false) && key(mut s, 58, false)
-    assert s.tx.count == 2 && s.tx.events[1] == 92 && s.tx.events[5] == -92
+    assert key(mut s, 48, true) && key(mut s, 48, false) && key(mut s, 58, false)
+    let expected: [i32; 4] = [92,33,-33,-92]
+    assert s.tx.count == expected.len()
+    for i in 0..expected.len() { assert s.tx.events[i * 4 + 1] == expected[i] }
     assert key(mut s, 58, true) && key(mut s, 49, true)
     assert s.owners[164] == 1 && s.owners[32] == 1
 }

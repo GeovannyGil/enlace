@@ -7,6 +7,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <qos2.h>
 #else
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -37,6 +38,28 @@ enum { HEADER=72, MAX_PACKET=HEADER+16*16, EXTRA=hydro_secretbox_HEADERBYTES };
 #ifdef _WIN32
 static SOCKET fd;
 static WSAEVENT readable;
+
+// qWAVE is optional. Request a non-adaptive WMM multimedia flow only for
+// the connected input socket. Never change system policy or reserve bandwidth.
+static HMODULE qwave;
+static HANDLE qos;
+static BOOL (WINAPI *qos_close)(HANDLE);
+static void prefer_interactive_traffic(void) {
+    qwave=LoadLibraryExW(L"qwave.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if(!qwave) return;
+    BOOL (WINAPI *create)(PQOS_VERSION,PHANDLE)=(void*)GetProcAddress(qwave,"QOSCreateHandle");
+    BOOL (WINAPI *add)(HANDLE,SOCKET,PSOCKADDR,QOS_TRAFFIC_TYPE,DWORD,PQOS_FLOWID)=
+        (void*)GetProcAddress(qwave,"QOSAddSocketToFlow");
+    qos_close=(void*)GetProcAddress(qwave,"QOSCloseHandle");
+    QOS_VERSION version={1,0};
+    QOS_FLOWID flow=0;
+    HANDLE handle=NULL;
+    if(!create || !add || !qos_close || !create(&version,&handle)) return;
+    if(add(handle,fd,NULL,QOSTrafficTypeAudioVideo,QOS_NON_ADAPTIVE_FLOW,&flow))
+        qos=handle;
+    else
+        qos_close(handle);
+}
 #else
 static int fd;
 #endif
@@ -57,7 +80,7 @@ int32_t el_height(void) { return height; }
 // Aggregate timing only. Never log coordinates or key events.
 typedef struct {
     uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered;
-    uint64_t timestamps,queue_peak,ingress_extra,loop_peak,feedback;
+    uint64_t timestamps,queue_peak,ingress_extra,loop_peak,late_ingress;
 } Timing;
 void el_report(const Timing *t) {
     printf("ENLACE RX | samples=%" PRIu64 " timed=%" PRIu64
@@ -65,13 +88,13 @@ void el_report(const Timing *t) {
            " extra_max_us=%" PRIu64 " batch_max=%" PRIu64
            " inject_max_us=%" PRIu64 " timestamps=%" PRIu64
            " queue_max_us=%" PRIu64 " ingress_extra_us=%" PRIu64
-           " loop_max_us=%" PRIu64 " feedback=%" PRIu64 "\n",
+           " loop_max_us=%" PRIu64 " ingress_12ms=%" PRIu64 "\n",
            t->samples,t->numbered,t->gaps,t->delayed,t->excess,t->burst,t->inject_us,
-           t->timestamps,t->queue_peak,t->ingress_extra,t->loop_peak,t->feedback);
+           t->timestamps,t->queue_peak,t->ingress_extra,t->loop_peak,t->late_ingress);
 }
 void el_status(int32_t code) {
     switch (code) {
-    case 1: puts("Enlace 0.4.0 connected. Cross the inner edge. Press F12 on the sender to return."); break;
+    case 1: puts("Enlace 0.4.1 connected. Cross the inner edge. Press F12 on the sender to return."); break;
     case 2: puts("No response for 500 ms. Returning to local control. Restart both peers."); break;
     case 3: puts("No peer after 60 s. Check the IP address, pairing key and firewall."); break;
     case 4: puts("Echo active without input capture. Press Ctrl+C to stop."); break;
@@ -108,6 +131,8 @@ void el_stop(void) {
         system_stop();
     }
 #ifdef _WIN32
+    if(qos) qos_close(qos);
+    if(qwave) FreeLibrary(qwave);
     closesocket(fd); WSACloseEvent(readable); WSACleanup();
 #else
     close(fd);
@@ -159,6 +184,10 @@ uint64_t el_open(int32_t role,const uint8_t *ip,size_t len) {
         fputs("Cannot open UDP. Check the IPv4 address and port.\n",stderr); return 0;
     }
 #ifdef _WIN32
+    if(role==1) {
+        prefer_interactive_traffic();
+        puts(qos ? "Windows UDP priority request accepted." : "Windows UDP priority unavailable. Using best effort.");
+    }
     readable=WSACreateEvent();
     if(WSAEventSelect(fd,readable,FD_READ)!=0) return 0;
 #else

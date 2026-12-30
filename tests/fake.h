@@ -13,10 +13,11 @@ static void system_inject(int kind,int a,int b) { printf("inject %d %d %d\n",kin
 static void system_stop(void) {}
 static void system_wait(int us) {
     static const Input win[]={
-        {1,540,0},{2,-15,20},{4,162,1},{4,67,1},{4,67,0},{4,162,0},
+        // A fast reversal at the seam must not immediately release capture.
+        {1,540,0},{2,12,0},{2,-23,20},{4,162,1},{4,67,1},{4,67,0},{4,162,0},
         {4,164,1},{4,32,1},{4,32,0},{4,164,0},
         {4,164,1},{4,9,1},{4,9,0},{4,160,1},{4,9,1},{4,9,0},{4,160,0},{4,164,0},
-        {4,91,1},{4,91,0},
+        {4,91,1},{4,91,0},{4,91,1},{4,32,1},{4,32,0},{4,91,0},
         {4,160,1},{4,164,1},{4,77,1},{4,77,0},{4,164,0},{4,160,0},
         {5,1,1},{2,-25,10},{5,1,0},{3,0,120},{2,100,0}
     };
@@ -31,7 +32,11 @@ static void system_wait(int us) {
     if(role_id==1 && step<(int)(sizeof win/sizeof *win) && ms>=80+step*8) {
         Input e=win[step++]; enqueue(e.kind,e.a,e.b);
     }
-    if(role_id==1 && step==(int)(sizeof win/sizeof *win) && ms>=430) { step++; enqueue(1,540,0); }
+    if(role_id==1 && step==(int)(sizeof win/sizeof *win) && ms>=390) {
+        // F12 must release immediately, even inside the seam guard.
+        step++; enqueue(1,540,0); enqueue(6,540,0);
+    }
+    if(role_id==1 && step==(int)(sizeof win/sizeof *win)+1 && ms>=460) { step++; enqueue(1,540,0); }
     if(role_id==2 && step<(int)(sizeof mac/sizeof *mac) && ms>=550+step*10) {
         Input e=mac[step++]; enqueue(e.kind,e.a,e.b);
     }

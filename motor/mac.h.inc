@@ -84,7 +84,8 @@ static Ref event_callback(Ref proxy,uint32_t type,Ref e,void *user) {
     if(!captured) {
         if(type==5 && p.y>=0 && p.y<height) {
             if(p.x<width-5) edge_armed=1;
-            if(edge_armed && p.x>=width-1 && !physical_buttons && !(CGEventGetFlags(e)&0x1e0000)) {
+            if(edge_armed && p.x>=width-1 && CGEventGetIntegerValueField(e,DX)>0 &&
+               !physical_buttons && !(CGEventGetFlags(e)&0x1e0000)) {
                 edge_armed=0; enqueue(1,(int)p.y,0);
             }
         }
@@ -152,10 +153,10 @@ static void system_capture(int enable,int y) {
         CGDisplayHideCursor(CGMainDisplayID());
         CGAssociateMouseAndMouseCursorPosition(false);
     } else {
-        CGWarpMouseCursorPosition((Point){width-11,y});
+        int parked=CGWarpMouseCursorPosition((Point){width-11,y})==0;
         CGAssociateMouseAndMouseCursorPosition(true);
         CGDisplayShowCursor(CGMainDisplayID());
-        edge_armed=0;
+        edge_armed=parked;
     }
 }
 static void system_stop(void) {

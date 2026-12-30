@@ -44,18 +44,18 @@ with tempfile.TemporaryDirectory() as temp:
     assert events(b, 4) == ["inject 4 %d %d" % x for x in
         [(55,1),(8,1),(8,0),(55,0),(58,1),(49,1),(49,0),(58,0),
          (58,1),(58,0),(55,1),(48,1),(48,0),(56,1),(48,1),(48,0),(56,0),(55,0),
-         (58,1),(48,1),(48,0),(58,0),
+         (55,1),(55,0),(58,1),(48,1),(48,0),(58,0),
          (56,1),(58,1),(58,0),(55,1),(46,1),(46,0),(55,0),(56,0)]]
     assert events(b,5) == ["inject 5 1 1","inject 5 1 0"]
     assert "inject 2 1391 479" in b
     assert events(b,3) == ["inject 3 0 120"]
     assert events(a,3) == ["inject 3 -12 42"]
     assert events(a,4) == ["inject 4 %d %d" % x for x in
-        [(91,1),(91,0),(162,1),(160,1),(162,0),(164,1),(77,1),(77,0),(160,0),(164,0),
+        [(91,1),(32,1),(32,0),(91,0),(162,1),(160,1),(162,0),(164,1),(77,1),(77,0),(160,0),(164,0),
          (162,1),(162,0)]]
     import re
-    assert any(int(n)>0 for n in re.findall(r"feedback=(\d+)", b)), b
+    assert "ingress_12ms=" in b and "feedback=" not in b
     assert any(int(n)>0 for n in re.findall(r"timestamps=(\d+)", b)), b
     assert "500 ms" in a and "capture 0" in a and "capture 0" in b
-    assert a.count("capture 1") == a.count("capture 0") == 2
-    print("OK. Bidirectional input, packet loss, duplicates and disconnect recovery.")
+    assert a.count("capture 1") == a.count("capture 0") == 3
+    print("OK. Seam reversal, F12, bidirectional input, packet loss, duplicates and disconnect recovery.")

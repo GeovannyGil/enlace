@@ -18,13 +18,17 @@ struct Session {
     last_y: i32 = -1
     dirty: bool = true
     refresh: i32 = 0
-    feedback_until: u64 = 0
+    motion_waiting: bool = false
+    motion_due: u64 = 0
+    guard_until: u64 = 0
     queue_age: i32 = -1
     timing: Timing = Timing {}
     pending_motion: bool = false
     newest_x: i32 = 0
     newest_y: i32 = 0
     deferred: i32 = -1
+    launcher_used: bool = false
+    launcher_down: bool = false
     bindings: [i32; 256] = [0; 256]
     owners: [i32; 256] = [0; 256]
 }
@@ -32,8 +36,12 @@ struct Session {
 fn leave(mut s: Session) -> bool needs { Platform } {
     s.sending = false
     s.refresh = 0
+    s.motion_due = 0
+    s.motion_waiting = false
     s.dragging = 0
     s.deferred = -1
+    s.launcher_used = false
+    s.launcher_down = false
     s.bindings = [0; 256]
     s.owners = [0; 256]
     Platform.capture(0, scale(s.tx.y, s.remote_h, s.tx.height))
@@ -62,16 +70,27 @@ fn local(mut s: Session, e: Input) -> bool needs { Platform } {
         s.sending = true
         s.dirty = true
         Platform.capture(1, e.a)
+        s.guard_until = Platform.now() + 90000
         return push(mut s.tx, 1, 0)
     }
-    s.dirty = true
+    // Always accumulate every delta, including reversals at a screen edge.
+    // Only consecutive Windows pointer positions may share a transmission.
+    if e.kind == 2 && s.win && s.dragging == 0 {
+        s.motion_waiting = true
+    } else {
+        s.dirty = true
+    }
     if e.kind == 6 { return leave(mut s) }
     if (e.kind == 3 || e.kind == 5) && !commit_deferred(mut s) { return false }
     if e.kind == 2 || e.kind == 3 { s.refresh = 2 }
     if e.kind == 2 {
         s.tx.x = clamp(s.tx.x + e.a, s.remote_w - 1)
         s.tx.y = clamp(s.tx.y + e.b, s.remote_h - 1)
-        if s.dragging == 0 && back(s.win, s.tx.x, e.a, s.remote_w) {
+        if s.guard_until != 0 && inset(s.win, s.tx.x, s.remote_w) >= 24 {
+            s.guard_until = 0
+        }
+        if s.dragging == 0 && back(s.win, s.tx.x, e.a, s.remote_w) &&
+            (s.guard_until == 0 || Platform.now() >= s.guard_until) {
             return leave(mut s)
         }
     } else if e.kind == 3 {
@@ -182,9 +201,6 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
     if s.receiving {
         // Only motion may be superseded. Transitions above always use
         // their original position, and a scroll needs its target first.
-        if p.x != s.newest_x || p.y != s.newest_y || p.sx != s.scroll_x || p.sy != s.scroll_y || s.last_x < 0 {
-            s.feedback_until = now + 300000
-        }
         s.newest_x = p.x
         s.newest_y = p.y
         s.pending_motion = true
@@ -203,6 +219,22 @@ fn flush_motion(mut s: Session) needs { Platform } {
         position(mut s, x, y)
         s.pending_motion = false
     }
+}
+
+fn transmit_due(s: Session, now: u64) -> bool {
+    s.dirty || (s.motion_waiting && now >= s.motion_due) ||
+        now - s.last_tx >= send_interval(s.tx.count > 0, s.refresh)
+}
+
+fn transmitted(mut s: Session, now: u64) {
+    if s.motion_waiting {
+        s.motion_waiting = false
+        s.motion_due = now + 2000
+    } else if !s.dirty && s.refresh > 0 {
+        s.refresh -= 1
+    }
+    s.last_tx = now
+    s.dirty = false
 }
 
 fn session(id: u64, win: bool) needs { Platform } {
@@ -235,15 +267,10 @@ fn session(id: u64, win: bool) needs { Platform } {
         if s.receiving && batch > s.timing.burst { s.timing.burst = batch }
         flush_motion(mut s)
         now = Platform.now()
-        let interval = send_interval(s.tx.count > 0, s.refresh)
-        let feedback = feedback_due(s, now)
-        if s.dirty || now - s.last_tx >= interval || feedback {
-            if feedback && !s.dirty { s.timing.feedback += 1 }
-            if !s.dirty && s.refresh > 0 { s.refresh -= 1 }
+        if transmit_due(s, now) {
             s.tx.serial = serial_after(s.tx.serial, now - started)
             Platform.send(s.tx)
-            s.last_tx = now
-            s.dirty = false
+            transmitted(mut s, now)
         }
         let wait = if batch == 32 { 0 }
             else if s.tx.count > 0 || s.refresh > 0 || s.receiving { 1000 }
@@ -271,5 +298,63 @@ test "the local keyboard never enters the network queue" {
             assert local(mut s, Input { kind: 4, a: i.to_i32(), b: 0 })
         }
         assert s.tx.count == 0
+    }
+}
+
+test "a 1000 Hz Windows pointer sends the first position immediately and preserves the last" {
+    provide { Platform } {
+        let s = Session { win: true, ready: true, sending: true, remote_w: 1920, remote_h: 1080, tx: Packet { x: 1500 } }
+        let sent: u64 = 0
+        for i in 0..1000 {
+            let now = 100000 + i * 1000
+            assert local(mut s, Input { kind: 2, a: -1 })
+            if transmit_due(s, now) {
+                if sent == 0 { assert i == 0 }
+                transmitted(mut s, now)
+                sent += 1
+            }
+        }
+        assert sent == 500 && s.motion_waiting && s.tx.x == 500
+        assert transmit_due(s, 1100000)
+        transmitted(mut s, 1100000)
+        assert !s.motion_waiting && s.refresh == 2
+        assert !transmit_due(s, 1103999) && transmit_due(s, 1104000)
+    }
+}
+
+test "clicks, drags, scroll and keys bypass pointer pacing" {
+    provide { Platform } {
+        let s = Session { win: true, ready: true, sending: true, remote_w: 1920, remote_h: 1080, tx: Packet { x: 10 } }
+        assert local(mut s, Input { kind: 2, a: 1 })
+        transmitted(mut s, 10000)
+        assert local(mut s, Input { kind: 2, a: 2 })
+        assert !transmit_due(s, 10100)
+        assert local(mut s, Input { kind: 5, a: 1, b: 1 })
+        assert transmit_due(s, 10100) && s.tx.events[2] == 13
+        transmitted(mut s, 10100)
+        assert local(mut s, Input { kind: 2, a: 1 })
+        assert transmit_due(s, 10200)
+        transmitted(mut s, 10200)
+        assert local(mut s, Input { kind: 5, a: 1, b: 0 })
+        transmitted(mut s, 10300)
+        assert local(mut s, Input { kind: 3, b: 120 })
+        assert transmit_due(s, 10400)
+        transmitted(mut s, 10400)
+        assert local(mut s, Input { kind: 4, a: 67, b: 1 })
+        assert transmit_due(s, 10500)
+    }
+}
+
+test "a small reversal does not bounce immediately through the seam" {
+    provide { Platform } {
+        for win in [true, false] {
+            let dx: i32 = if win { 10 } else { -10 }
+            let s = Session { win, ready: true, sending: true, remote_w: 1920, remote_h: 1080,
+                guard_until: Platform.now() + 1000000, tx: Packet { x: start_x(win, 1920) } }
+            assert local(mut s, Input { kind: 2, a: dx })
+            assert s.sending && inset(win, s.tx.x, 1920) == 0
+            assert local(mut s, Input { kind: 2, a: -dx * 3 })
+            assert s.guard_until == 0 && s.sending
+        }
     }
 }

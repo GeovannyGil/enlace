@@ -87,6 +87,12 @@ fn start_x(win: bool, width: i32) -> i32 {
     if win { width - 9 } else { 8 }
 }
 
+// Ignore brief reversals next to the seam until the pointer is clearly
+// on the destination screen. Never delay entry, F12 or an explicit release.
+fn inset(win: bool, x: i32, width: i32) -> i32 {
+    if win { width - 1 - x } else { x }
+}
+
 fn back(win: bool, x: i32, dx: i32, width: i32) -> bool {
     if win { dx > 0 && x >= width - 1 } else { dx < 0 && x <= 0 }
 }

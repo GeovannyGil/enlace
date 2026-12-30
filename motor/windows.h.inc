@@ -26,7 +26,9 @@ static LRESULT CALLBACK mouse_proc(int n,WPARAM msg,LPARAM arg) {
     if(!captured) {
         if(msg==WM_MOUSEMOVE && m->pt.y>=0 && m->pt.y<height) {
             if(m->pt.x>4) edge_armed=1;
-            if(edge_armed && m->pt.x<=0 && can_cross()) {
+            POINT before;
+            int at_edge=m->pt.x<=0 || (m->pt.x==1 && GetCursorPos(&before) && before.x>1);
+            if(edge_armed && at_edge && can_cross()) {
                 edge_armed=0; enqueue(1,m->pt.y,0);
             }
         }
@@ -75,8 +77,9 @@ static void system_capture(int enable,int y) {
         if(timer_active) { timeEndPeriod(1); timer_active=0; }
         if(keyboard_hook) UnhookWindowsHookEx(keyboard_hook);
         keyboard_hook=NULL;
-        SetCursorPos(10,y);
-        edge_armed=0;
+        // A fast swipe can reach zero on the very next hardware report.
+        // The parking move itself is enough to rearm the edge.
+        edge_armed=SetCursorPos(10,y)!=0;
     }
 }
 static void system_stop(void) { UnhookWindowsHookEx(mouse_hook); }

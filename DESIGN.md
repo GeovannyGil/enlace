@@ -2,7 +2,9 @@
 
 ## Routing
 
-Blood tracks the active screen and the actual key binding assigned to each pressed key. A Windows keyboard hook exists only while the PC is sending. On macOS the Quartz event tap passes local events through. Both platforms exclude injected events from forwarding. A standalone launcher gesture remains pending until a release or another input disambiguates it. F12 and a screen change clear the deferred state. Reference counts keep a shared Command key down until its final owner releases it.
+Blood tracks the active screen and the actual key binding assigned to each pressed key. A Windows keyboard hook exists only while the PC is sending. On macOS the Quartz event tap passes local events through. Both platforms exclude injected events from forwarding. Windows and left Option remain pending until another input or a release distinguishes a launcher chord from ordinary use. The launcher sends one complete chord and ignores auto-repeat until the trigger is released. F12 and a screen change clear the deferred state. Reference counts keep a shared Command key down until its final owner releases it.
+
+Windows rearms the left edge when it successfully parks the returning cursor ten pixels inside the display. The next report can cross directly, including a leftward move to x=1. The Mac requires rightward motion to cross its right edge. On entry, a short reversal at the seam cannot cancel the crossing for the first 90 ms or until the pointer is at least 24 pixels inside the destination, whichever comes first. F12 and explicit releases bypass this guard.
 
 The switcher translates the held modifier before sending Tab. Repeated Tab and Shift transitions preserve the switcher, while a different chord restores ordinary behavior. The profile uses physical key positions and makes no assumptions about the active application. See [shortcuts.blood](motor/shortcuts.blood).
 
@@ -12,11 +14,11 @@ The switcher translates the held modifier before sending Tab. Repeated Tab and S
 
 Each 72-byte little-endian header precedes up to 16 outstanding transitions of 16 bytes each. Key and button transitions carry the pointer coordinates from the event. The receiver applies each identifier once and checks the final scroll total on exit. A 32-packet drain processes queued input without waiting for a full batch. It can skip obsolete intermediate positions, which may affect drawing. A synthetic 24 ms pause with 24 queued positions and a drag requires three position injections instead of replaying all 24.
 
-New events transmit immediately. Unacknowledged transitions normally retry after about 6 ms. After movement stops, two state refreshes are scheduled about 4 and 8 ms apart. The idle heartbeat interval is 50 ms. Missed packets, OS scheduling and timers can change these timings. A full input queue, exhausted transition window or 500 ms without valid traffic ends the session. The receiver attempts to release pressed keys and buttons on shutdown.
+Windows transmits the first pointer position after idle immediately. During continuous motion it combines pointer-only reports within 2 ms of a previous motion transmission. Each delta updates the absolute position, even near screen edges. When movement stops the next due send includes the final position. Clicks, keys, drags, scrolling and screen changes bypass the rate limit. Unacknowledged transitions normally retry after about 6 ms. After movement stops, two state refreshes are scheduled about 4 and 8 ms apart. The idle heartbeat interval is 50 ms. Missed packets, OS scheduling and timers can change these timings. A full input queue, exhausted transition window or 500 ms without valid traffic ends the session. The receiver attempts to release pressed keys and buttons on shutdown.
 
-### 0.4 wireless experiment
+### Wireless delivery in 0.4.1
 
-While the Mac receives pointer or scroll changes, it sends authenticated return traffic at intervals of about 4 ms. This stops 300 ms after the last change. Idle heartbeat packets alone cannot renew it. It tests whether short periods of bidirectional traffic reduce delayed Wi-Fi delivery. It costs airtime and power and does not guarantee a lower delay. The Mac requests the responsive-data socket service class. Both peers request a 256 KiB receive buffer. OS policies can override either request. Windows requests 1 ms timer precision during remote control. macOS runs the input loop at interactive QoS.
+Version 0.4.0 sent extra return packets during motion. Large arrival delays persisted in Wi-Fi tests. Version 0.4.1 removes that stream while keeping acknowledgements and idle heartbeats. The Windows input socket requests the non-adaptive qWAVE multimedia traffic class for interactive traffic. If the API or policy is unavailable the socket continues with ordinary UDP. A successful request does not guarantee priority at the access point. The Mac requests the responsive-data socket service class. Both peers request a 256 KiB receive buffer. OS policies can override these requests. Windows requests 1 ms timer precision during remote control. macOS runs the input loop at interactive QoS.
 
 ## Reading ENLACE RX
 
@@ -34,7 +36,7 @@ The sequence field contains relative transmission time in microseconds and a rol
 | queue_max_us | Maximum measured time from kernel timestamp to application read |
 | ingress_extra_us | Maximum excess interval at kernel arrival relative to transmission |
 | loop_max_us | Longest receiver loop interval, including waits and processing |
-| feedback | Extra return frames while actively receiving |
+| ingress_12ms | Intervals with at least 12 ms of excess at socket arrival, estimated from consecutive valid timestamps |
 
 A high ingress value with a small local queue is consistent with delayed delivery before the socket timestamp. A high queue and a long loop suggest receiver scheduling or processing. These maxima can occur at different times. Driver batching and clock adjustments affect estimates. The metrics cannot prove a Wi-Fi cause or identify delays before capture. Compare equivalent 20-second movements, screen settings and polling rates on Wi-Fi and Ethernet when possible.
 
