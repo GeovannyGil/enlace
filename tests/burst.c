@@ -18,6 +18,7 @@ int el_start(void) { return 1; }
 void el_stop(void) {}
 int el_width(void) { return 1920; }
 int el_height(void) { return 1080; }
+int el_display(int index,int field) { return 0; }
 void el_send(const void *data) {
     const Packet *p=data;
     if(p->count) printf("transition %d %d\n",p->events[0],p->events[1]);

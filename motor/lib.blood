@@ -31,6 +31,7 @@ extern service Platform {
     fn now() -> u64 = "el_now"
     fn width() -> i32 = "el_width"
     fn height() -> i32 = "el_height"
+    fn display(index: i32, field: i32) -> i32 = "el_display"
     fn send(p: Packet) = "el_send"
     fn recv(mut p: Packet) -> i32 = "el_recv"
     fn socket_delay() -> i32 = "el_socket_delay"

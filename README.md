@@ -1,6 +1,6 @@
-# Enlace 0.5.1
+# Enlace 0.6.0
 
-Share a keyboard, mouse and trackpad between a Mac on the left and a Windows PC on the right. Move through the inner edge to switch computers. Press **F12 on the sending keyboard** to return. On a Mac keyboard you may need Fn+F12.
+Share a keyboard, mouse and trackpad between a Mac desktop on the left and a Windows desktop on the right. Move through the facing outer edge of either desktop to switch computers. Press **F12 on the sending keyboard** to return. On a Mac keyboard you may need Fn+F12.
 
 [Download the latest release](https://github.com/GeovannyGil/enlace/releases/latest) · [Update and rollback guide](UPDATES.md) · [Protocol and diagnostics](DESIGN.md)
 
@@ -8,7 +8,15 @@ Share a keyboard, mouse and trackpad between a Mac on the left and a Windows PC 
 
 ## Updating from an earlier release
 
-Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.5.1 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
+Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.6.0 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
+
+## Multiple displays
+
+Use extended desktop mode and arrange the displays in the operating system settings. Enlace reads the layout at startup. Look for `ENLACE DESKTOP | displays=2` on each two-display system. Restart both processes after connecting a monitor, changing scaling, rotating a display or editing the arrangement.
+
+For two stacked monitors on each side, the upper displays connect to each other and the lower displays connect to each other. The primary display can be in either row. Cross the left edge of either Windows monitor or the right edge of either Mac monitor. Entry height is proportional within the matching row. Move up or down to reach the other display on the same computer. Returning through the edge or pressing F12 uses the current row.
+
+With side-by-side displays, the internal edge stays local. Use the outer edge facing the other computer. Run 0.6.0 on both computers for layout-aware routing.
 
 ## Keyboard shortcuts
 
@@ -57,7 +65,7 @@ On Windows run
 
 Live Windows-to-Mac motion now uses a fixed 2 ms target interval. Adaptive pacing is confined to the benchmark. It cannot change live pointer behavior. The first position after idle, key transitions, clicks, drags and scrolls still bypass the interval.
 
-1. Start 0.5.1 on both machines. Cross to the Mac with the Windows mouse. Move continuously in circles for 20 seconds, then press F12 on Windows. The Mac prints `ENLACE RX` for actual input.
+1. Start 0.6.0 on both machines. Cross to the Mac with the Windows mouse. Move continuously in circles for 20 seconds, then press F12 on Windows. The Mac prints `ENLACE RX` for actual input.
 2. Stay on your local desktops for 24 seconds. Windows and the Mac now test the connection with virtual motion. The Mac prints two `ENLACE FLOW` lines. Crossing cancels the test. It runs once per launch after the first F12 return from at least 10 seconds of remote control.
 3. Compare `gaps_50ms` and `stale_ms` between the fixed and adaptive windows. Lower is better. If adaptive shows zero `pace_requests`, both windows used the same target interval. Repeat by restarting both peers. Keep network conditions similar and compare several runs before drawing conclusions.
 
@@ -69,7 +77,7 @@ To test UDP without capturing input, start `./enlace-mac echo 192.0.2.2` on the 
 
 ### Limitations
 
-One primary screen per computer. Restart after changing resolution. Windows may display a parked local cursor. Scroll works on both axes but multi-finger gestures and precision touchpad emulation are outside this version. Clipboard contents and video stay local. The initial key table targets ANSI positions. Validate ISO, AltGr, dead keys, media keys and input methods with the actual layout. Secure desktops and elevated applications can reject input.
+Up to six active displays per computer within a 65,536 by 65,536 desktop. Stacked pairs and horizontal rows are the tested layouts in simulation. Irregular mosaics, mirrored screens and mixed scaling still need on-device validation. Windows may display a parked local cursor. Scroll works on both axes but multi-finger gestures and precision touchpad emulation are outside this version. Clipboard contents and video stay local. The initial key table targets ANSI positions. Validate ISO, AltGr, dead keys, media keys and input methods with the actual layout. Secure desktops and elevated applications can reject input.
 
 ## Development
 
@@ -83,6 +91,6 @@ blood lint
 blood build motor.main --release -o ../enlace
 ```
 
-Use an .exe suffix on Windows. For a local development build run the engine directly with `win PEER_IP` or `mac PEER_IP`. On Linux run `python3 tests/burst.py`, `python3 tests/integration.py`, `python3 tests/link.py` and `python3 tests/updates.py` from the root. The integration fixture needs two free loopback UDP ports. See [UPDATES.md](UPDATES.md) for release builds.
+Use an .exe suffix on Windows. For a local development build run the engine directly with `win PEER_IP` or `mac PEER_IP`. On Linux run `python3 tests/burst.py`, `python3 tests/integration.py`, `python3 tests/displays.py`, `python3 tests/link.py` and `python3 tests/updates.py` from the root. The integration fixture needs two free loopback UDP ports. See [UPDATES.md](UPDATES.md) for release builds.
 
 MIT license for Enlace. The vendored libhydrogen library uses the ISC license. Additional notices are under `licencias`.

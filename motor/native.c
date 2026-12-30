@@ -31,6 +31,7 @@ static int link_timer;
 typedef struct { int32_t kind,a,b; } Input;
 static volatile sig_atomic_t done;
 static int live, captured, width=1920, height=1080;
+#include "desktop.h"
 static int keys[256], buttons[4];
 static Input queue[256];
 static unsigned head,tail;
@@ -123,7 +124,7 @@ static void stop_link_timer(void) {
 }
 void el_status(int32_t code) {
     switch (code) {
-    case 1: puts("Enlace 0.5.1 connected. Cross the inner edge. Press F12 on the sender to return."); break;
+    case 1: puts("Enlace 0.6.0 connected. Cross the inner edge. Press F12 on the sender to return."); break;
     case 2: puts("No response for 500 ms. Returning to local control. Restart both peers."); break;
     case 3: puts("No peer after 60 s. Check the IP address, pairing key and firewall."); break;
     case 5:
@@ -203,7 +204,7 @@ uint64_t el_open(int32_t role,const uint8_t *ip,size_t len) {
         fputs("Missing or invalid enlace.key in the working directory.\n",stderr); return 0;
     }
     fclose(in);
-    if(role<=2 && !system_init(role)) { fputs("Check the platform mode and the primary display.\n",stderr); return 0; }
+    if(role<=2 && !system_init(role)) { fputs("Check the platform mode and the display layout.\n",stderr); return 0; }
     signal(SIGINT,finish); signal(SIGTERM,finish);
 #ifdef _WIN32
     WSADATA w;

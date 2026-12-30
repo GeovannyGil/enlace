@@ -24,12 +24,19 @@ static LRESULT CALLBACK mouse_proc(int n,WPARAM msg,LPARAM arg) {
     MSLLHOOKSTRUCT *m=(MSLLHOOKSTRUCT*)arg;
     if(n<0 || (m->flags&LLMHF_INJECTED)) return CallNextHookEx(NULL,n,msg,arg);
     if(!captured) {
-        if(msg==WM_MOUSEMOVE && m->pt.y>=0 && m->pt.y<height) {
-            if(m->pt.x>4) edge_armed=1;
-            POINT before;
-            int at_edge=m->pt.x<=0 || (m->pt.x==1 && GetCursorPos(&before) && before.x>1);
-            if(edge_armed && at_edge && can_cross()) {
-                edge_armed=0; enqueue(1,m->pt.y,0);
+        if(msg==WM_MOUSEMOVE) {
+            int y=m->pt.y-desktop_y;
+            const Display *d=seam_at(y);
+            int x=m->pt.x-desktop_x;
+            if(!d || x>d->x+4) edge_armed=1;
+            if(d && edge_armed && x<=d->x+1) {
+                POINT before;
+                int left=desktop_x+d->x;
+                if(GetCursorPos(&before) && (before.x>m->pt.x ||
+                   (x<=d->x && before.x==left && before.y==m->pt.y)) &&
+                   before.y>=desktop_y+d->y && before.y<desktop_y+d->y+d->h && can_cross()) {
+                    edge_armed=0; enqueue(1,y,0);
+                }
             }
         }
         return CallNextHookEx(NULL,n,msg,arg);
@@ -52,11 +59,17 @@ static LRESULT CALLBACK mouse_proc(int n,WPARAM msg,LPARAM arg) {
     }
     return 1;
 }
+static BOOL CALLBACK collect_display(HMONITOR monitor,HDC dc,LPRECT rect,LPARAM data) {
+    (void)monitor; (void)dc; (void)data;
+    return add_display(rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top);
+}
 static int system_init(int role) {
     if(role!=1) return 0;
-    SetProcessDPIAware();
-    width=GetSystemMetrics(SM_CXSCREEN); height=GetSystemMetrics(SM_CYSCREEN);
-    return width>=64 && height>=64;
+    if(!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+        SetProcessDPIAware();
+    // Keep the capture anchor on a physical monitor, even in an L-shaped layout.
+    anchor=(POINT){GetSystemMetrics(SM_CXSCREEN)/2,GetSystemMetrics(SM_CYSCREEN)/2};
+    return EnumDisplayMonitors(NULL,NULL,collect_display,0) && finish_desktop(1);
 }
 int32_t el_start(void) {
     mouse_hook=SetWindowsHookExW(WH_MOUSE_LL,mouse_proc,GetModuleHandleW(NULL),0);
@@ -71,7 +84,6 @@ static void system_capture(int enable,int y) {
         if(!keyboard_hook) { done=1; return; }
         // Match the precision request to the period of active control.
         timer_active=(timeBeginPeriod(1)==TIMERR_NOERROR);
-        anchor=(POINT){width/2,height/2};
         SetCursorPos(anchor.x,anchor.y);
     } else {
         if(timer_active) { timeEndPeriod(1); timer_active=0; }
@@ -79,7 +91,8 @@ static void system_capture(int enable,int y) {
         keyboard_hook=NULL;
         // A fast swipe can reach zero on the very next hardware report.
         // The parking move itself is enough to rearm the edge.
-        edge_armed=SetCursorPos(10,y)!=0;
+        const Display *d=park_display(&y);
+        edge_armed=SetCursorPos(desktop_x+d->x+10,desktop_y+y)!=0;
     }
 }
 static void system_stop(void) { UnhookWindowsHookEx(mouse_hook); }
@@ -99,8 +112,10 @@ static void system_wait(int us) {
 static void system_inject(int kind,int a,int b) {
     INPUT in={0};
     if(kind==2) {
-        in.mi.dx=MulDiv(a,65535,width-1); in.mi.dy=MulDiv(b,65535,height-1);
-        in.mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE;
+        // Aim at the center of a pixel in the full virtual desktop.
+        in.mi.dx=(LONG)(((int64_t)a*65536+32768)/width);
+        in.mi.dy=(LONG)(((int64_t)b*65536+32768)/height);
+        in.mi.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
     } else if(kind==4) {
         in.type=INPUT_KEYBOARD; in.ki.wVk=(WORD)a;
         if(!b) in.ki.dwFlags|=KEYEVENTF_KEYUP;

@@ -3,6 +3,8 @@ namespace motor
 struct Session {
     tx: Packet
     win: bool
+    home: Desktop = Desktop {}
+    peer: Desktop = Desktop {}
     remote_w: i32 = 0
     remote_h: i32 = 0
     seen: u64 = 0
@@ -49,7 +51,7 @@ fn leave(mut s: Session) -> bool needs { Platform } {
     s.launcher_down = false
     s.bindings = [0; 256]
     s.owners = [0; 256]
-    Platform.capture(0, scale(s.tx.y, s.remote_h, s.tx.height))
+    Platform.capture(0, crossing_y(s.peer, s.home, s.tx.y, s.remote_h, s.tx.height))
     s.dirty = true
     push(mut s.tx, 2, 0)
 }
@@ -69,8 +71,10 @@ fn local(mut s: Session, e: Input) -> bool needs { Platform } {
             s.receiving = false
             if !push(mut s.tx, 6, 0) { return false }
         }
-        s.tx.x = start_x(s.win, s.remote_w)
-        s.tx.y = scale(e.a, s.tx.height, s.remote_h)
+        let y = crossing_y(s.home, s.peer, e.a, s.tx.height, s.remote_h)
+        let target = exit_panel(s.peer, y, s.remote_w, s.remote_h)
+        s.tx.x = target.x + start_x(s.win, target.w)
+        s.tx.y = target.y + clamp(y - target.y, target.h - 1)
         s.tx.sx = 0
         s.tx.sy = 0
         s.pace = Pacing {}
@@ -97,12 +101,16 @@ fn local(mut s: Session, e: Input) -> bool needs { Platform } {
     if (e.kind == 3 || e.kind == 5) && !commit_deferred(mut s) { return false }
     if e.kind == 2 || e.kind == 3 { s.refresh = 2 }
     if e.kind == 2 {
-        s.tx.x = clamp(s.tx.x + e.a, s.remote_w - 1)
-        s.tx.y = clamp(s.tx.y + e.b, s.remote_h - 1)
-        if s.guard_until != 0 && inset(s.win, s.tx.x, s.remote_w) >= 24 {
+        let x = clamp(s.tx.x + e.a, s.remote_w - 1)
+        let y = clamp(s.tx.y + e.b, s.remote_h - 1)
+        let r = panel(s.peer, x, y, s.remote_w, s.remote_h)
+        let same_row = on_row(r, s.tx.y)
+        s.tx.x = r.x + clamp(x - r.x, r.w - 1)
+        s.tx.y = r.y + clamp(y - r.y, r.h - 1)
+        if s.guard_until != 0 && (!r.seam || inset(s.win, s.tx.x - r.x, r.w) >= 24) {
             s.guard_until = 0
         }
-        if s.dragging == 0 && back(s.win, s.tx.x, e.a, s.remote_w) &&
+        if s.dragging == 0 && same_row && r.seam && back(s.win, s.tx.x - r.x, e.a, r.w) &&
             (s.guard_until == 0 || Platform.now() >= s.guard_until) {
             return leave(mut s)
         }
@@ -186,7 +194,11 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
         s.tx.ack = id
         let kind = p.events[4 * i]
         let code = p.events[4 * i + 1]
-        if kind == 8 {
+        if kind == 9 {
+            if !read_screen(mut s.peer, p, i) { return false }
+        } else if kind == 10 {
+            if i == 0 || p.events[4*i-4] != 9 { return false }
+        } else if kind == 8 {
             accept_pace(mut s, p.ack, code, now)
         } else if kind == 7 {
             link_marker(mut s, code, now)
@@ -276,6 +288,7 @@ fn transmitted(mut s: Session, now: u64) {
 
 fn session(id: u64, win: bool) needs { Platform } {
     let s = Session { win, tx: Packet { origin: id, width: Platform.width(), height: Platform.height() } }
+    if !announce(mut s.home, mut s.tx) { return }
     let e = Input {}
     let p = Packet {}
     let started = Platform.now()

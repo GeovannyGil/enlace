@@ -1,0 +1,192 @@
+namespace motor
+
+@derive(Copy)
+struct Screen {
+    x: i32 = 0
+    y: i32 = 0
+    w: i32 = 0
+    h: i32 = 0
+    seam: bool = false
+}
+
+struct Desktop {
+    screens: [Screen; 6] = [Screen {}; 6]
+    count: u64 = 0
+    exits: u64 = 0
+}
+
+fn add_screen(mut d: Desktop, screen: Screen) {
+    d.screens[d.count] = screen
+    d.count += 1
+    if screen.seam { d.exits += 1 }
+}
+
+// Send the layout once through the ordered transition queue. Only these
+// records use the two position fields as geometry. Motion stays unchanged.
+fn announce(mut d: Desktop, mut p: Packet) -> bool needs { Platform } {
+    for i in 0..6 {
+        let n = i.to_i32()
+        let w = Platform.display(n, 0)
+        if w == 0 { break }
+        add_screen(mut d, Screen { w, h: Platform.display(n, 1), x: Platform.display(n, 2),
+            y: Platform.display(n, 3), seam: Platform.display(n, 4) != 0 })
+    }
+    if d.count < 2 { return true }
+    for i in 0..d.count {
+        let r = d.screens[i]
+        p.x = r.x
+        p.y = r.y
+        if !push(mut p, 9, if r.seam { 1 } else { 0 }) { return false }
+        p.x = r.w
+        p.y = r.h
+        if !push(mut p, 10, 0) { return false }
+    }
+    p.x = 0
+    p.y = 0
+    true
+}
+
+fn read_screen(mut d: Desktop, p: Packet, i: u64) -> bool {
+    if i + 1 >= p.count || d.count >= 6 || p.events[4 * i + 4] != 10 { return false }
+    let r = Screen { x: p.events[4*i+2], y: p.events[4*i+3],
+        w: p.events[4*i+6], h: p.events[4*i+7], seam: p.events[4*i+1] == 1 }
+    if r.w < 64 || r.w > p.width || r.h < 64 || r.h > p.height ||
+        r.x < 0 || r.x > p.width-r.w || r.y < 0 || r.y > p.height-r.h { return false }
+    add_screen(mut d, r)
+    true
+}
+
+fn on_row(r: Screen, y: i32) -> bool {
+    y >= r.y && y < r.y + r.h
+}
+
+// Match exposed edges in vertical order, scaling the position within the
+// individual panel. Different row counts fall back to overall height.
+fn crossing_y(src: Desktop, dst: Desktop, y: i32, from_h: i32, to_h: i32) -> i32 {
+    if src.exits == dst.exits && src.exits > 0 {
+        let row: u64 = 0
+        for i in 0..src.count {
+            let a = src.screens[i]
+            if !a.seam { continue }
+            if on_row(a, y) {
+                for j in 0..dst.count {
+                    let b = dst.screens[j]
+                    if !b.seam { continue }
+                    if row == 0 { return b.y + scale(y - a.y, a.h, b.h) }
+                    row -= 1
+                }
+                break
+            }
+            row += 1
+        }
+    }
+    scale(y, from_h, to_h)
+}
+
+fn exit_panel(d: Desktop, y: i32, width: i32, height: i32) -> Screen {
+    for i in 0..d.count {
+        let r = d.screens[i]
+        if r.seam && on_row(r, y) { return r }
+    }
+    if d.exits > 0 {
+        for i in 0..d.count {
+            if d.screens[i].seam { return d.screens[i] }
+        }
+    }
+    Screen { w: width, h: height, seam: true }
+}
+
+// Project into the actual displays. A shorter row can be inset on both
+// sides. Never accumulate motion in the invisible space next to it.
+fn panel(d: Desktop, x: i32, y: i32, width: i32, height: i32) -> Screen {
+    let best = Screen { w: width, h: height, seam: true }
+    let distance: i64 = 10000000000
+    for i in 0..d.count {
+        let r = d.screens[i]
+        // With a vertical stack, moving past a horizontal joint always
+        // enters the next row, even outside the narrower panel's width.
+        if d.exits == d.count && on_row(r, y) { return r }
+        let dx = (x - r.x - clamp(x - r.x, r.w - 1)).to_i64()
+        let dy = (y - r.y - clamp(y - r.y, r.h - 1)).to_i64()
+        if dx == 0 && dy == 0 { return r }
+        let cost = dx*dx + dy*dy
+        if cost < distance {
+            distance = cost
+            best = r
+        }
+    }
+    best
+}
+
+test "map stacked displays by row even when primary screens and heights differ" {
+    let win = Desktop {}
+    let mac = Desktop {}
+    add_screen(mut win, Screen { w: 3440, h: 1440, seam: true })
+    add_screen(mut win, Screen { x: 760, y: 1440, w: 1920, h: 1080, seam: true })
+    add_screen(mut mac, Screen { w: 1920, h: 1080, seam: true })
+    add_screen(mut mac, Screen { x: 240, y: 1080, w: 1440, h: 900, seam: true })
+    for i in 0..2520 {
+        let y = i.to_i32()
+        let z = crossing_y(win, mac, y, 2520, 1980)
+        assert (y < 1440) == (z < 1080)
+        let back_y = crossing_y(mac, win, z, 1980, 2520)
+        assert back_y <= y && back_y >= y - 2
+    }
+    assert crossing_y(mac, win, 1079, 1980, 2520) == 1439
+    assert crossing_y(mac, win, 1080, 1980, 2520) == 1440
+    assert crossing_y(win, mac, 2519, 2520, 1980) == 1979
+    assert exit_panel(mac, 1080, 1920, 1980).x == 240
+    assert exit_panel(win, 1439, 3440, 2520).x == 0
+}
+
+test "a vertical move at the outermost column enters the inset display without leaving" {
+    provide { Platform } {
+        let s = Session { win: true, ready: true, sending: true, remote_w: 2560, remote_h: 2500,
+            tx: Packet { x: 2558, y: 1599, width: 1920, height: 1080 } }
+        add_screen(mut s.peer, Screen { w: 2560, h: 1600, seam: true })
+        add_screen(mut s.peer, Screen { x: 560, y: 1600, w: 1440, h: 900, seam: true })
+        assert local(mut s, Input { kind: 2, a: 2, b: 1 })
+        assert s.sending && s.tx.x == 1999 && s.tx.y == 1600
+        assert local(mut s, Input { kind: 2, a: -500, b: 0 })
+        assert s.tx.x == 1499 && s.tx.y == 1600
+        assert local(mut s, Input { kind: 5, a: 1, b: 1 })
+        assert local(mut s, Input { kind: 2, a: 600, b: 4 })
+        assert s.sending && s.tx.x == 1999 && s.tx.y == 1604
+        assert local(mut s, Input { kind: 5, a: 1, b: 0 })
+        assert s.tx.events[6] == 1999 && s.tx.events[7] == 1604
+        assert local(mut s, Input { kind: 2, a: 2, b: 0 })
+        assert !s.sending
+    }
+}
+
+test "adjacent displays have an internal edge and a single exit" {
+    provide { Platform } {
+        let s = Session { win: false, ready: true, sending: true, remote_w: 4480, remote_h: 1440,
+            tx: Packet { x: 1919, y: 900, width: 1200, height: 800 } }
+        add_screen(mut s.peer, Screen { w: 1920, h: 1080, seam: true })
+        add_screen(mut s.peer, Screen { x: 1920, w: 2560, h: 1440 })
+        assert local(mut s, Input { kind: 2, a: 20 })
+        assert local(mut s, Input { kind: 2, a: -19 })
+        assert s.sending && s.tx.x == 1920
+        assert local(mut s, Input { kind: 2, a: -1 })
+        assert s.sending && s.tx.x == 1919
+        assert local(mut s, Input { kind: 2, a: -2000 })
+        assert !s.sending
+    }
+}
+
+test "reject partial or out-of-bounds display metadata" {
+    let d = Desktop {}
+    let p = Packet { width: 1920, height: 1980 }
+    assert push(mut p, 9, 1)
+    assert !read_screen(mut d, p, 0)
+    p.x = 1921
+    p.y = 1080
+    assert push(mut p, 10, 0)
+    assert !read_screen(mut d, p, 0)
+    p.events[6] = 1920
+    p.events[3] = -1
+    assert !read_screen(mut d, p, 0)
+    p.events[3] = 0
+    assert read_screen(mut d, p, 0) && d.count == 1 && d.exits == 1
+}

@@ -16,6 +16,7 @@ static int clicks[4];
 static Point last_click[4];
 #define QUARTZ(F) \
  F(uint32_t,CGMainDisplayID,(void)) \
+ F(int,CGGetActiveDisplayList,(uint32_t,uint32_t*,uint32_t*)) \
  F(Rect,CGDisplayBounds,(uint32_t)) \
  F(Ref,CGEventTapCreate,(uint32_t,uint32_t,uint32_t,uint64_t,TapCallback,void*)) \
  F(void,CGEventTapEnable,(Ref,bool)) \
@@ -59,9 +60,13 @@ static int system_init(int role) {
     Ref *mode_ptr=dlsym(lib,"kCFRunLoopDefaultMode");
     if(!mode_ptr) return 0;
     mode=*mode_ptr;
-    Rect r=CGDisplayBounds(CGMainDisplayID());
-    width=(int)r.size.x; height=(int)r.size.y;
-    return width>=64 && height>=64;
+    uint32_t ids[DISPLAY_LIMIT+1],n=0;
+    if(CGGetActiveDisplayList(DISPLAY_LIMIT+1,ids,&n)!=0 || n>DISPLAY_LIMIT) return 0;
+    for(uint32_t i=0;i<n;i++) {
+        Rect r=CGDisplayBounds(ids[i]);
+        if(!add_display((int)r.origin.x,(int)r.origin.y,(int)r.size.x,(int)r.size.y)) return 0;
+    }
+    return finish_desktop(0);
 }
 static uint64_t modifier(int k) {
     switch(k) {
@@ -82,11 +87,15 @@ static Ref event_callback(Ref proxy,uint32_t type,Ref e,void *user) {
     if(type==1||type==3||type==25) physical_buttons++;
     if((type==2||type==4||type==26) && physical_buttons>0) physical_buttons--;
     if(!captured) {
-        if(type==5 && p.y>=0 && p.y<height) {
-            if(p.x<width-5) edge_armed=1;
-            if(edge_armed && p.x>=width-1 && CGEventGetIntegerValueField(e,DX)>0 &&
+        if(type==5) {
+            int y=(int)(p.y-desktop_y);
+            const Display *d=seam_at(y);
+            double x=p.x-desktop_x;
+            if(!d || x<d->x+d->w-5) edge_armed=1;
+            if(d && edge_armed && x>=d->x+d->w-1 &&
+               CGEventGetIntegerValueField(e,DX)>0 &&
                !physical_buttons && !(CGEventGetFlags(e)&0x1e0000)) {
-                edge_armed=0; enqueue(1,(int)p.y,0);
+                edge_armed=0; enqueue(1,y,0);
             }
         }
         return e;
@@ -153,7 +162,8 @@ static void system_capture(int enable,int y) {
         CGDisplayHideCursor(CGMainDisplayID());
         CGAssociateMouseAndMouseCursorPosition(false);
     } else {
-        int parked=CGWarpMouseCursorPosition((Point){width-11,y})==0;
+        const Display *d=park_display(&y);
+        int parked=CGWarpMouseCursorPosition((Point){desktop_x+d->x+d->w-11,desktop_y+y})==0;
         CGAssociateMouseAndMouseCursorPosition(true);
         CGDisplayShowCursor(CGMainDisplayID());
         edge_armed=parked;
@@ -167,7 +177,7 @@ static void system_stop(void) {
 static void system_inject(int kind,int a,int b) {
     Ref e=NULL;
     if(kind==2) {
-        cursor=(Point){a,b};
+        cursor=(Point){desktop_x+a,desktop_y+b};
         int type=buttons[1]?6:buttons[2]?7:buttons[3]?27:5;
         e=CGEventCreateMouseEvent(NULL,type,cursor,buttons[2]?1:buttons[3]?2:0);
     } else if(kind==4) {
