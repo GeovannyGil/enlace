@@ -58,7 +58,7 @@ static int system_init(int role) {
 }
 int32_t el_start(void) {
     mouse_hook=SetWindowsHookExW(WH_MOUSE_LL,mouse_proc,GetModuleHandleW(NULL),0);
-    if(!mouse_hook) { fputs("No se pudo activar el raton.\n",stderr); return 0; }
+    if(!mouse_hook) { fputs("Could not enable mouse capture.\n",stderr); return 0; }
     live=1; edge_armed=1;
     return 1;
 }
@@ -113,6 +113,6 @@ static void system_inject(int kind,int a,int b) {
         in.mi.mouseData=(DWORD)(a?a:b);
     } else return;
     if(!SendInput(1,&in,sizeof in)) {
-        fputs("Windows rechazo una entrada. Recuperando control.\n",stderr); done=1;
+        fputs("Windows rejected an input event. Returning to local control.\n",stderr); done=1;
     }
 }

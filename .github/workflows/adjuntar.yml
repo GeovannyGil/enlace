@@ -1,23 +1,23 @@
-name: Adjuntar archivos verificados a un borrador
+name: Attach verified assets to a draft release
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Versión sin prefijo v
+        description: Version without the v prefix
         required: true
         type: string
       commit:
-        description: SHA del commit de distribución con los archivos en la raíz
+        description: Distribution commit SHA with files at the root
         required: true
         type: string
       checksums:
-        description: SHA256 del archivo de sumas de distribución
+        description: SHA256 digest of the distribution checksum manifest
         required: true
         type: string
 permissions:
   contents: write
 jobs:
-  adjuntar:
+  upload:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -25,7 +25,7 @@ jobs:
       COMMIT: ${{ inputs.commit }}
       EXPECTED: ${{ inputs.checksums }}
     steps:
-      - name: Comprobar la distribución sin ejecutar su contenido
+      - name: Verify distribution without running its contents
         shell: bash
         run: |
           set -euo pipefail
@@ -40,7 +40,7 @@ jobs:
           done
           echo "$EXPECTED  DISTRIBUTION.sha256" | sha256sum -c -
           sha256sum "${files[@]}" | cmp - DISTRIBUTION.sha256
-      - name: Adjuntar al borrador existente sin sustituir archivos
+      - name: Attach assets without replacing existing files
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

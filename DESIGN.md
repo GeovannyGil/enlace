@@ -1,0 +1,43 @@
+# Architecture and measurements
+
+## Routing
+
+Blood tracks the active screen and the actual key binding assigned to each pressed key. A Windows keyboard hook exists only while the PC is sending. On macOS the Quartz event tap passes local events through. Both platforms exclude injected events from forwarding. A standalone launcher gesture remains pending until a release or another input disambiguates it. F12 and a screen change clear the deferred state. Reference counts keep a shared Command key down until its final owner releases it.
+
+The switcher translates the held modifier before sending Tab. Repeated Tab and Shift transitions preserve the switcher, while a different chord restores ordinary behavior. The profile uses physical key positions and makes no assumptions about the active application. See [shortcuts.blood](motor/shortcuts.blood).
+
+## Transport
+
+[Deskflow](https://github.com/deskflow/deskflow/blob/f9db2f5d1c0c052c39f6ecb257d1f1b244fcae84/src/lib/net/TCPSocket.cpp#L283-L285) disables Nagle's algorithm. Ordered delivery can still wait for missing bytes. [Lan Mouse](https://github.com/feschber/lan-mouse#encryption) uses DTLS. Enlace experiments with absolute pointer positions and cumulative scrolling over authenticated UDP. Performance depends on the network, OS and display.
+
+Each 72-byte little-endian header precedes up to 16 outstanding transitions of 16 bytes each. Key and button transitions carry the pointer coordinates from the event. The receiver applies each identifier once and checks the final scroll total on exit. A 32-packet drain processes queued input without waiting for a full batch. It can skip obsolete intermediate positions, which may affect drawing. A synthetic 24 ms pause with 24 queued positions and a drag requires three position injections instead of replaying all 24.
+
+New events transmit immediately. Unacknowledged transitions normally retry after about 6 ms. After movement stops, two state refreshes are scheduled about 4 and 8 ms apart. The idle heartbeat interval is 50 ms. Missed packets, OS scheduling and timers can change these timings. A full input queue, exhausted transition window or 500 ms without valid traffic ends the session. The receiver attempts to release pressed keys and buttons on shutdown.
+
+### 0.4 wireless experiment
+
+While the Mac receives pointer or scroll changes, it sends authenticated return traffic at intervals of about 4 ms. This stops 300 ms after the last change. Idle heartbeat packets alone cannot renew it. It tests whether short periods of bidirectional traffic reduce delayed Wi-Fi delivery. It costs airtime and power and does not guarantee a lower delay. The Mac requests the responsive-data socket service class. Both peers request a 256 KiB receive buffer. OS policies can override either request. Windows requests 1 ms timer precision during remote control. macOS runs the input loop at interactive QoS.
+
+## Reading ENLACE RX
+
+The sequence field contains relative transmission time in microseconds and a rolling 16-bit counter. The receiver compares successive intervals instead of absolute clock readings. No clock synchronization is required. On supported sockets local kernel timestamps also estimate how long each packet waited between arrival and the application read. Invalid or implausible sample ages are excluded.
+
+| Field | Meaning |
+|---|---|
+| samples, timed | Accepted intervals and intervals with remote send times |
+| seq_gaps | Skipped sequence numbers, including reordering and drops |
+| delays_12ms | Receive intervals at least 12 ms longer than the corresponding send interval |
+| extra_max_us | Largest excess between application read intervals and remote send intervals |
+| batch_max | Largest batch read during reception, including authenticated duplicates |
+| inject_max_us | Longest pointer posting call, excluding display refresh |
+| timestamps | Number of usable socket timestamps. If zero, ignore both socket fields |
+| queue_max_us | Maximum measured time from kernel timestamp to application read |
+| ingress_extra_us | Maximum excess interval at kernel arrival relative to transmission |
+| loop_max_us | Longest receiver loop interval, including waits and processing |
+| feedback | Extra return frames while actively receiving |
+
+A high ingress value with a small local queue is consistent with delayed delivery before the socket timestamp. A high queue and a long loop suggest receiver scheduling or processing. These maxima can occur at different times. Driver batching and clock adjustments affect estimates. The metrics cannot prove a Wi-Fi cause or identify delays before capture. Compare equivalent 20-second movements, screen settings and polling rates on Wi-Fi and Ethernet when possible.
+
+## Trust boundaries
+
+Pair only your own machines. The shared 32-byte pairing secret stays on disk. Sessions exchange fresh random identifiers and reject stale serials. [libhydrogen](https://github.com/jedisct1/libhydrogen/tree/552f78fa3c23b676a858cf7914e91187ff339427) secretbox uses separate contexts for input and network probes. This is experimental software without an independent security review. The update channel uses a separate signing key. Only the synthetic fixtures print key events.

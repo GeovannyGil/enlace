@@ -20,7 +20,7 @@ number = str(major*1000000+minor*1000+patch)
 signer = root/".build/sign"
 signer.parent.mkdir(exist_ok=True)
 subprocess.run(["cc","-O2","-DENLACE_RELEASE","tools/sign.c","motor/vendor/hydrogen.c","-o",signer],cwd=root,check=True)
-files = [root/name for name in (".gitignore","README.md","ACTUALIZACIONES.md","DISENO.md","LICENSE","motor/vendor/LICENSE",
+files = [root/name for name in (".gitignore","README.md","UPDATES.md","DESIGN.md","LICENSE","motor/vendor/LICENSE",
     "licencias/zig.txt","licencias/mingw.txt","licencias/blood/LICENSE","licencias/blood/THIRD-PARTY-NOTICES.md","licencias/blood/UNICODE-LICENSE.txt")]
 sums=[]
 for suffix in [".exe","-mac","-mac-intel","-linux"]:

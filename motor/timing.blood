@@ -9,7 +9,7 @@ fn serial_after(previous: u64, elapsed: u64) -> u64 {
     tick * 65536 + (previous % 65536 + 1) % 65536
 }
 
-@repr(C) @derive(Copy)
+@repr(C)
 struct Timing {
     samples: u64 = 0
     gaps: u64 = 0
@@ -18,6 +18,11 @@ struct Timing {
     burst: u64 = 0
     inject_us: u64 = 0
     numbered: u64 = 0
+    timestamps: u64 = 0
+    queue_peak: u64 = 0
+    ingress_extra: u64 = 0
+    loop_peak: u64 = 0
+    feedback: u64 = 0
 }
 
 fn observe(mut t: Timing, prev: u64, next: u64, dt: u64) {
@@ -73,4 +78,49 @@ test "refresh after movement before resuming idle heartbeats" {
     assert send_interval(true, 1) == 6000
     assert send_interval(false, 1) == 8000
     assert send_interval(false, 0) == 50000
+}
+
+// Estimate the interval at socket arrival from two local queue ages.
+// Neither wall-clock timestamps nor coordinates are transmitted.
+fn sample_socket(mut t: Timing, prev: u64, next: u64, dt: u64, before: i32, age: i32) {
+    if age < 0 { return }
+    let current = age.to_u64()
+    t.timestamps += 1
+    if current > t.queue_peak { t.queue_peak = current }
+    if before < 0 || prev < 281474976710656 || next <= prev { return }
+    let expected = next / 65536 - prev / 65536 + current
+    let elapsed = dt + before.to_u64()
+    if elapsed > expected && elapsed - expected > t.ingress_extra {
+        t.ingress_extra = elapsed - expected
+    }
+}
+
+// A small reverse flow during active movement may keep Wi-Fi delivery
+// responsive. Do not maintain it solely because of heartbeat packets.
+fn feedback_due(s: Session, now: u64) -> bool {
+    !s.win && s.receiving && now < s.feedback_until && now - s.last_tx >= 4000
+}
+
+test "distinguish socket backlog from uneven packet delivery" {
+    let a = serial_after(0, 10)
+    let b = serial_after(a, 4010)
+    let t = Timing {}
+    sample_socket(mut t, a, b, 104000, 0, 100000)
+    assert t.queue_peak == 100000 && t.ingress_extra == 0
+    sample_socket(mut t, a, b, 104000, 10, 10)
+    assert t.ingress_extra == 100000
+    sample_socket(mut t, a, b, 200000, 10, -1)
+    assert t.timestamps == 2 && t.ingress_extra == 100000
+}
+
+test "return traffic only runs during active Mac reception" {
+    let s = Session { win: false, receiving: true, tx: Packet {}, feedback_until: 300000 }
+    assert !feedback_due(s, 3999)
+    assert feedback_due(s, 4000)
+    assert !feedback_due(s, 300000)
+    s.receiving = false
+    assert !feedback_due(s, 4000)
+    s.win = true
+    s.receiving = true
+    assert !feedback_due(s, 4000)
 }

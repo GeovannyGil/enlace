@@ -9,6 +9,8 @@
 #include <windows.h>
 #else
 #include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/uio.h>
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -55,20 +57,24 @@ int32_t el_height(void) { return height; }
 // Aggregate timing only. Never log coordinates or key events.
 typedef struct {
     uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered;
+    uint64_t timestamps,queue_peak,ingress_extra,loop_peak,feedback;
 } Timing;
 void el_report(const Timing *t) {
-    printf("ENLACE RX | muestras=%" PRIu64 " con_reloj=%" PRIu64
-           " saltos_seq=%" PRIu64 " retrasos_12ms=%" PRIu64
-           " extra_max_us=%" PRIu64 " lote_max=%" PRIu64
-           " inyeccion_max_us=%" PRIu64 "\n",
-           t->samples,t->numbered,t->gaps,t->delayed,t->excess,t->burst,t->inject_us);
+    printf("ENLACE RX | samples=%" PRIu64 " timed=%" PRIu64
+           " seq_gaps=%" PRIu64 " delays_12ms=%" PRIu64
+           " extra_max_us=%" PRIu64 " batch_max=%" PRIu64
+           " inject_max_us=%" PRIu64 " timestamps=%" PRIu64
+           " queue_max_us=%" PRIu64 " ingress_extra_us=%" PRIu64
+           " loop_max_us=%" PRIu64 " feedback=%" PRIu64 "\n",
+           t->samples,t->numbered,t->gaps,t->delayed,t->excess,t->burst,t->inject_us,
+           t->timestamps,t->queue_peak,t->ingress_extra,t->loop_peak,t->feedback);
 }
 void el_status(int32_t code) {
     switch (code) {
-    case 1: puts("Enlace 0.3. Conectado. Cruza el borde interior de la pantalla. F12 para recuperar el control."); break;
-    case 2: puts("Sin respuesta por 500 ms. Se devuelve el control local. Reinicia ambos extremos."); break;
-    case 3: puts("Sin pareja tras 60 s. Comprueba IP, clave y firewall."); break;
-    case 4: puts("Eco activo sin captura. Ctrl+C para terminar."); break;
+    case 1: puts("Enlace 0.4.0 connected. Cross the inner edge. Press F12 on the sender to return."); break;
+    case 2: puts("No response for 500 ms. Returning to local control. Restart both peers."); break;
+    case 3: puts("No peer after 60 s. Check the IP address, pairing key and firewall."); break;
+    case 4: puts("Echo active without input capture. Press Ctrl+C to stop."); break;
     }
 }
 static void finish(int sig) { (void)sig; done=1; }
@@ -84,7 +90,7 @@ static int system_init(int role);
 void el_capture(int32_t enable,int32_t y) {
     captured=enable;
     system_capture(enable,y);
-    puts(enable?"Control remoto activo. F12 para volver.":"Control local.");
+    puts(enable?"Remote control active. Press F12 to return.":"Local control.");
 }
 void el_inject(int32_t kind,int32_t a,int32_t b) {
     if(kind==4 && a>=0 && a<256) keys[a]=b;
@@ -111,30 +117,30 @@ void el_stop(void) {
 
 uint64_t el_open(int32_t role,const uint8_t *ip,size_t len) {
     setvbuf(stdout,NULL,_IONBF,0);
-    if(hydro_init()!=0) { fputs("Error de inicializacion.\n",stderr); return 0; }
+    if(hydro_init()!=0) { fputs("Initialization failed.\n",stderr); return 0; }
     if(!role) {
         hydro_secretbox_keygen(secret);
 #ifndef _WIN32
         umask(0077);
 #endif
         FILE *out=fopen("enlace.key","wbx");
-        if(!out) { fputs("No se pudo crear enlace.key. No se sobrescriben claves.\n",stderr); return 0; }
+        if(!out) { fputs("Could not create enlace.key. Existing keys are never overwritten.\n",stderr); return 0; }
         if(fwrite(secret,1,sizeof secret,out)!=sizeof secret || fclose(out)!=0) {
-            fputs("Error escribiendo enlace.key.\n",stderr); return 0;
+            fputs("Failed to write enlace.key.\n",stderr); return 0;
         }
         hydro_memzero(secret,sizeof secret);
-        puts("enlace.key creado. Copia el mismo archivo de forma privada al otro equipo.");
+        puts("Created enlace.key. Transfer it privately to the other computer.");
         return 0;
     }
     char host[16]={0};
-    if(!len||len>=sizeof host) { fputs("Se requiere IPv4.\n",stderr); return 0; }
+    if(!len||len>=sizeof host) { fputs("An IPv4 address is required.\n",stderr); return 0; }
     memcpy(host,ip,len);
     FILE *in=fopen("enlace.key","rb");
     if(!in || fread(secret,1,sizeof secret,in)!=sizeof secret || fgetc(in)!=EOF) {
-        fputs("Falta enlace.key valido en el directorio actual.\n",stderr); return 0;
+        fputs("Missing or invalid enlace.key in the working directory.\n",stderr); return 0;
     }
     fclose(in);
-    if(role<=2 && !system_init(role)) { fputs("Comprueba el modo de sistema y la pantalla principal.\n",stderr); return 0; }
+    if(role<=2 && !system_init(role)) { fputs("Check the platform mode and the primary display.\n",stderr); return 0; }
     signal(SIGINT,finish); signal(SIGTERM,finish);
 #ifdef _WIN32
     WSADATA w;
@@ -150,7 +156,7 @@ uint64_t el_open(int32_t role,const uint8_t *ip,size_t len) {
     if(inet_pton(AF_INET,host,&peer.sin_addr)!=1 ||
        bind(fd,(struct sockaddr*)&me,sizeof me)!=0 ||
        connect(fd,(struct sockaddr*)&peer,sizeof peer)!=0) {
-        fputs("No se pudo abrir UDP. Comprueba la IPv4 y el puerto.\n",stderr); return 0;
+        fputs("Cannot open UDP. Check the IPv4 address and port.\n",stderr); return 0;
     }
 #ifdef _WIN32
     readable=WSACreateEvent();
@@ -158,7 +164,20 @@ uint64_t el_open(int32_t role,const uint8_t *ip,size_t len) {
 #else
     if(fcntl(fd,F_SETFL,O_NONBLOCK)!=0) return 0;
 #endif
-    if(role<=2) puts("Esperando a la pareja... Ctrl+C para terminar en local.");
+    if(role<=2) {
+        // Best effort. Socket buffer limits and timestamp support vary.
+        int bytes=256*1024;
+        (void)setsockopt(fd,SOL_SOCKET,SO_RCVBUF,(const char*)&bytes,sizeof bytes);
+#if !defined(_WIN32) && defined(SO_TIMESTAMP) && defined(SCM_TIMESTAMP)
+        int enable=1;
+        (void)setsockopt(fd,SOL_SOCKET,SO_TIMESTAMP,&enable,sizeof enable);
+#endif
+#ifdef __APPLE__
+        int service=NET_SERVICE_TYPE_RD;
+        (void)setsockopt(fd,SOL_SOCKET,SO_NET_SERVICE_TYPE,&service,sizeof service);
+#endif
+    }
+    if(role<=2) puts("Waiting for peer... Press Ctrl+C locally to stop.");
     uint64_t id;
     hydro_random_buf(&id,sizeof id);
     return id?id:1;
@@ -173,9 +192,38 @@ void el_send(const void *data) {
     if(hydro_secretbox_encrypt(box,data,len,0,context,secret)==0)
         send(fd,(const char*)box,(int)(len+EXTRA),0);
 }
+static int32_t queue_age=-1;
+int32_t el_socket_delay(void) { return queue_age; }
+static int receive_packet(uint8_t *box,size_t capacity) {
+    queue_age=-1;
+#if !defined(_WIN32) && defined(SO_TIMESTAMP) && defined(SCM_TIMESTAMP)
+    struct iovec io={box,capacity};
+    union { struct cmsghdr align; char bytes[CMSG_SPACE(sizeof(struct timeval))]; } control;
+    struct msghdr message={0};
+    message.msg_iov=&io;
+    message.msg_iovlen=1;
+    message.msg_control=control.bytes;
+    message.msg_controllen=sizeof control.bytes;
+    int n=(int)recvmsg(fd,&message,0);
+    if(n<0 || (message.msg_flags & MSG_TRUNC)) return -1;
+    for(struct cmsghdr *c=CMSG_FIRSTHDR(&message);c;c=CMSG_NXTHDR(&message,c)) {
+        if(c->cmsg_level!=SOL_SOCKET || c->cmsg_type!=SCM_TIMESTAMP ||
+           c->cmsg_len<CMSG_LEN(sizeof(struct timeval))) continue;
+        struct timeval arrival,now;
+        memcpy(&arrival,CMSG_DATA(c),sizeof arrival);
+        if(gettimeofday(&now,NULL)!=0) break;
+        int64_t us=(now.tv_sec-arrival.tv_sec)*1000000LL+now.tv_usec-arrival.tv_usec;
+        if(us>=0 && us<1000000) queue_age=(int32_t)us;
+        break;
+    }
+    return n;
+#else
+    return (int)recv(fd,(char*)box,(int)capacity,0);
+#endif
+}
 int32_t el_recv(void *data) {
     uint8_t box[MAX_PACKET+EXTRA+1],plain[MAX_PACKET];
-    int n=(int)recv(fd,(char*)box,sizeof box,0);
+    int n=receive_packet(box,sizeof box);
     if(n<HEADER+EXTRA || n>MAX_PACKET+EXTRA) return 0;
     if(hydro_secretbox_decrypt(plain,box,n,0,context,secret)!=0) return 0;
     uint64_t count;

@@ -18,11 +18,14 @@ struct Session {
     last_y: i32 = -1
     dirty: bool = true
     refresh: i32 = 0
+    feedback_until: u64 = 0
+    queue_age: i32 = -1
     timing: Timing = Timing {}
     pending_motion: bool = false
     newest_x: i32 = 0
     newest_y: i32 = 0
-    held: [bool; 256] = [false; 256]
+    deferred: i32 = -1
+    bindings: [i32; 256] = [0; 256]
     owners: [i32; 256] = [0; 256]
 }
 
@@ -30,31 +33,12 @@ fn leave(mut s: Session) -> bool needs { Platform } {
     s.sending = false
     s.refresh = 0
     s.dragging = 0
-    s.held = [false; 256]
+    s.deferred = -1
+    s.bindings = [0; 256]
     s.owners = [0; 256]
     Platform.capture(0, scale(s.tx.y, s.remote_h, s.tx.height))
     s.dirty = true
     push(mut s.tx, 2, 0)
-}
-
-fn key(mut s: Session, physical: i32, down: bool) -> bool {
-    if physical < 0 || physical > 255 { return true }
-    let target = translate(s.win, physical)
-    if target < 0 { return true }
-    let i = physical.to_u64()
-    let j = target.to_u64()
-    if down && !s.held[i] {
-        s.held[i] = true
-        s.owners[j] += 1
-        if s.owners[j] > 1 { return true }
-    } else if !down {
-        if !s.held[i] { return true }
-        s.held[i] = false
-        s.owners[j] -= 1
-        if s.owners[j] > 0 { return true }
-    }
-    let code = if down { target + 1 } else { -(target + 1) }
-    push(mut s.tx, 4, code)
 }
 
 fn local(mut s: Session, e: Input) -> bool needs { Platform } {
@@ -82,6 +66,7 @@ fn local(mut s: Session, e: Input) -> bool needs { Platform } {
     }
     s.dirty = true
     if e.kind == 6 { return leave(mut s) }
+    if (e.kind == 3 || e.kind == 5) && !commit_deferred(mut s) { return false }
     if e.kind == 2 || e.kind == 3 { s.refresh = 2 }
     if e.kind == 2 {
         s.tx.x = clamp(s.tx.x + e.a, s.remote_w - 1)
@@ -140,7 +125,12 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
         s.dirty = true
         Platform.status(1)
     }
-    if s.receiving { observe(mut s.timing, s.seen, p.serial, now - s.last_rx) }
+    let age = Platform.socket_delay()
+    if s.receiving {
+        observe(mut s.timing, s.seen, p.serial, now - s.last_rx)
+        sample_socket(mut s.timing, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
+    }
+    s.queue_age = age
     s.last_rx = now
     s.seen = p.serial
     s.remote_w = p.width
@@ -192,6 +182,9 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
     if s.receiving {
         // Only motion may be superseded. Transitions above always use
         // their original position, and a scroll needs its target first.
+        if p.x != s.newest_x || p.y != s.newest_y || p.sx != s.scroll_x || p.sy != s.scroll_y || s.last_x < 0 {
+            s.feedback_until = now + 300000
+        }
         s.newest_x = p.x
         s.newest_y = p.y
         s.pending_motion = true
@@ -217,8 +210,13 @@ fn session(id: u64, win: bool) needs { Platform } {
     let e = Input {}
     let p = Packet {}
     let started = Platform.now()
+    let previous = started
     loop {
         let now = Platform.now()
+        if s.receiving && now - previous > s.timing.loop_peak {
+            s.timing.loop_peak = now - previous
+        }
+        previous = now
         if s.ready && now - s.last_rx > 500000 {
             Platform.status(2)
             break
@@ -238,7 +236,9 @@ fn session(id: u64, win: bool) needs { Platform } {
         flush_motion(mut s)
         now = Platform.now()
         let interval = send_interval(s.tx.count > 0, s.refresh)
-        if s.dirty || now - s.last_tx >= interval {
+        let feedback = feedback_due(s, now)
+        if s.dirty || now - s.last_tx >= interval || feedback {
+            if feedback && !s.dirty { s.timing.feedback += 1 }
             if !s.dirty && s.refresh > 0 { s.refresh -= 1 }
             s.tx.serial = serial_after(s.tx.serial, now - started)
             Platform.send(s.tx)

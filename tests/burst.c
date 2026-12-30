@@ -6,7 +6,7 @@ typedef struct {
     uint64_t origin,echo,serial,ack,first,count;
     int32_t width,height,x,y,sx,sy,events[64];
 } Packet;
-typedef struct { uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered; } Timing;
+typedef struct { uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered,timestamps,queue_peak,ingress_extra,loop_peak,feedback; } Timing;
 static uint64_t now=100000, n, waits;
 uint64_t el_now(void) { return now; }
 uint64_t el_open(int role,const void *ip,size_t len) { return 42; }
@@ -19,11 +19,15 @@ void el_capture(int enable,int y) {}
 void el_release(void) {}
 void el_status(int code) {}
 void el_report(const Timing *t) {
+    if(t->queue_peak!=23000 || t->ingress_extra!=0 || t->loop_peak!=24000) puts("timing mismatch");
     printf("burst=%llu delayed=%llu excess=%llu\n",
         (unsigned long long)t->burst,(unsigned long long)t->delayed,(unsigned long long)t->excess);
 }
 void el_inject(int kind,int a,int b) {
     printf("event %d %d %d\n",kind,a,b);
+}
+int32_t el_socket_delay(void) {
+    return (n>=2 && n<=25) ? (int32_t)(25-n)*1000 : 0;
 }
 int el_recv(Packet *p) {
     if(n==26 || (n==1 && waits==0) || (n==25 && waits<2)) return 0;

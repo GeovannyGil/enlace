@@ -33,6 +33,7 @@ extern service Platform {
     fn height() -> i32 = "el_height"
     fn send(p: Packet) = "el_send"
     fn recv(mut p: Packet) -> i32 = "el_recv"
+    fn socket_delay() -> i32 = "el_socket_delay"
     fn poll(mut event: Input, wait_us: i32) -> i32 = "el_poll"
     fn capture(enable: i32, y: i32) = "el_capture"
     fn inject(kind: i32, a: i32, b: i32) = "el_inject"

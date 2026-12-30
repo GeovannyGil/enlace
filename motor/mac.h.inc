@@ -51,7 +51,7 @@ static int system_init(int role) {
     if(role!=2) return 0;
     Ref lib=dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",RTLD_NOW);
     if(!lib) return 0;
-#define LOAD(result,name,params) if(!(name=dlsym(lib,#name))) { fprintf(stderr,"Falta %s\n",#name); return 0; }
+#define LOAD(result,name,params) if(!(name=dlsym(lib,#name))) { fprintf(stderr,"Missing %s\n",#name); return 0; }
     QUARTZ(LOAD)
     lib=dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",RTLD_NOW);
     if(!lib) return 0;
@@ -121,13 +121,13 @@ static void notify_read(Ref ref,unsigned long flags,void *info) {
 }
 int32_t el_start(void) {
     if(!CGPreflightPostEventAccess()) {
-        fputs("Concede Accesibilidad al terminal o a Enlace y reinicia.\n",stderr); return 0;
+        fputs("Allow Accessibility for your terminal or Enlace and restart.\n",stderr); return 0;
     }
     uint64_t mask=0;
     const int types[]={1,2,3,4,5,6,7,10,11,12,22,25,26,27};
     for(unsigned i=0;i<sizeof types/sizeof *types;i++) mask|=1ULL<<types[i];
     tap=CGEventTapCreate(1,0,0,mask,event_callback,NULL);
-    if(!tap) { fputs("Revisa Accesibilidad y Monitorizacion de entrada.\n",stderr); return 0; }
+    if(!tap) { fputs("Check Accessibility and Input Monitoring permissions.\n",stderr); return 0; }
     loop_ref=CFRunLoopGetCurrent();
     source=CFMachPortCreateRunLoopSource(NULL,tap,0);
     watch=CFFileDescriptorCreate(NULL,fd,0,notify_read,NULL);

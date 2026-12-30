@@ -1,0 +1,222 @@
+namespace motor
+
+// Track what was actually sent, not just the physical key. A modifier can
+// change meaning mid-chord. Zero is unbound, macOS key code zero is valid.
+priv fn bind_key(mut s: Session, source: u64, code: i32) -> bool {
+    let old = s.bindings[source]
+    if old == code { return true }
+    if old != 0 {
+        let i = (old - 1).to_u64()
+        s.owners[i] -= 1
+        if s.owners[i] == 0 && !push(mut s.tx, 4, -old) { return false }
+    }
+    s.bindings[source] = code
+    if code == 0 { return true }
+    let j = (code - 1).to_u64()
+    s.owners[j] += 1
+    s.owners[j] > 1 || push(mut s.tx, 4, code)
+}
+
+priv fn chord(mut s: Session, physical: i32) -> bool {
+    // Keep the switcher open across repeated Tab and either Shift key.
+    // Right Alt (often AltGr) and right Control remain physical modifiers.
+    if s.win {
+        if physical == 16 || physical == 160 || physical == 161 { return true }
+        let alt = s.bindings[164] != 0
+        let ctrl = s.bindings[162] != 0
+        if alt {
+            let shift = s.bindings[160] != 0 || s.bindings[161] != 0
+            let dictation = shift && physical == 77
+            let k = if (physical == 9 || dictation) && !ctrl { 55 } else { 58 }
+            if !bind_key(mut s, 164, k + 1) { return false }
+        }
+        if ctrl {
+            let k = if physical == 9 && !alt { 59 } else { 55 }
+            if !bind_key(mut s, 162, k + 1) { return false }
+        }
+    } else if s.bindings[55] != 0 && physical != 56 && physical != 60 {
+        // On Windows the app switcher is Alt+Tab, editing uses Ctrl.
+        let shift = s.bindings[56] != 0 || s.bindings[60] != 0
+        let dictation = shift && physical == 46
+        let vk = if physical == 48 || dictation { 164 } else { 162 }
+        if !bind_key(mut s, 55, vk + 1) { return false }
+    }
+    true
+}
+
+// A standalone Windows key is a launcher gesture. Defer only this
+// ambiguous modifier until a chord, button, scroll, or key-up resolves it.
+// In the reverse direction, do the same for Option to avoid an Alt tap
+// activating the Windows menu before a standalone Windows-key gesture.
+fn commit_deferred(mut s: Session) -> bool {
+    let k = s.deferred
+    if k < 0 { return true }
+    s.deferred = -1
+    bind_key(mut s, k.to_u64(), translate(s.win, k) + 1)
+}
+
+priv fn can_defer(s: Session, k: i32) -> bool {
+    if s.dragging != 0 || k != (if s.win { 91 } else { 58 }) { return false }
+    for n in s.owners { if n != 0 { return false } }
+    true
+}
+
+priv fn launcher(mut s: Session) -> bool {
+    s.deferred = -1
+    if s.win {
+        // Option down, Tab down, Tab up, Option up in one reliable frame.
+        return push(mut s.tx, 4, 59) && push(mut s.tx, 4, 49) &&
+            push(mut s.tx, 4, -49) && push(mut s.tx, 4, -59)
+    }
+    push(mut s.tx, 4, 92) && push(mut s.tx, 4, -92)
+}
+
+fn key(mut s: Session, physical: i32, down: bool) -> bool {
+    if physical < 0 || physical > 255 { return true }
+    let k = if s.win && physical == 18 { 164 }
+        else if s.win && physical == 17 { 162 }
+        else if s.win && physical == 16 { 160 }
+        else { physical }
+    let source = k.to_u64()
+    if s.deferred == k {
+        if down { return true }
+        if s.win { return launcher(mut s) }
+        if !commit_deferred(mut s) { return false }
+    }
+    if !down { return bind_key(mut s, source, 0) }
+    if !s.win && s.deferred == 58 && k == 48 { return launcher(mut s) }
+    if !commit_deferred(mut s) { return false }
+    if can_defer(s, k) {
+        s.deferred = k
+        return true
+    }
+    let target = translate(s.win, k)
+    if target < 0 { return true }
+    let current = s.bindings[source]
+    if current != 0 {
+        let modifier = if s.win { k == 91 || k == 92 || k == 16 || (k >= 160 && k <= 165) }
+            else { k >= 54 && k <= 62 }
+        return modifier || push(mut s.tx, 4, current)
+    }
+    if !chord(mut s, k) { return false }
+    bind_key(mut s, source, target + 1)
+}
+
+test "Alt Tab holds Command across repeats and reverse cycling" {
+    let s = Session { win: true, tx: Packet {} }
+    assert key(mut s, 164, true)
+    assert key(mut s, 9, true)
+    assert key(mut s, 9, false)
+    assert key(mut s, 160, true)
+    assert key(mut s, 9, true)
+    assert key(mut s, 9, false)
+    assert key(mut s, 160, false)
+    assert s.owners[55] == 1 && s.owners[58] == 0
+    assert key(mut s, 164, false)
+    let expected: [i32; 10] = [59,-59,56,49,-49,57,49,-49,-57,-56]
+    assert s.tx.count == expected.len()
+    for i in 0..expected.len() { assert s.tx.events[i * 4 + 1] == expected[i] }
+    for n in s.owners { assert n == 0 }
+}
+
+test "Alt Space after Tab restores Option even before Alt is released" {
+    let s = Session { win: true, tx: Packet {} }
+    assert key(mut s, 18, true)
+    assert key(mut s, 9, true)
+    assert key(mut s, 9, false)
+    assert key(mut s, 32, true)
+    assert s.owners[58] == 1 && s.owners[55] == 0
+    assert key(mut s, 18, false)
+    assert key(mut s, 32, false)
+    assert s.owners[58] == 0
+}
+
+test "Ctrl Tab switches tabs and Ctrl C still copies" {
+    let s = Session { win: true, tx: Packet {} }
+    assert key(mut s, 162, true)
+    assert key(mut s, 9, true)
+    assert s.owners[59] == 1 && s.owners[55] == 0
+    assert key(mut s, 9, false)
+    assert key(mut s, 67, true)
+    assert s.owners[55] == 1 && s.owners[59] == 0
+    assert key(mut s, 67, false)
+    assert key(mut s, 162, false)
+    assert s.owners[55] == 0
+}
+
+test "app switching in reverse releases Alt even if Command goes up first" {
+    let s = Session { win: false, tx: Packet {} }
+    assert key(mut s, 55, true)
+    assert key(mut s, 48, true)
+    assert s.owners[164] == 1 && s.owners[162] == 0
+    assert key(mut s, 55, false)
+    assert key(mut s, 48, false)
+    for n in s.owners { assert n == 0 }
+}
+
+test "Ctrl and AltGr do not trigger app switching" {
+    let s = Session { win: true, tx: Packet {} }
+    assert key(mut s, 162, true)
+    assert key(mut s, 165, true)
+    assert key(mut s, 65, true)
+    assert s.owners[61] == 1 && s.owners[0] == 1
+    assert key(mut s, 65, false)
+    assert key(mut s, 165, false)
+    assert key(mut s, 162, false)
+    for n in s.owners { assert n == 0 }
+}
+
+test "a Windows tap opens Raycast with Option Tab, Windows C remains Command C" {
+    let s = Session { win: true, tx: Packet {} }
+    assert key(mut s, 91, true) && key(mut s, 91, true)
+    assert s.tx.count == 0
+    assert key(mut s, 91, false)
+    assert key(mut s, 91, true) && key(mut s, 67, true)
+    assert key(mut s, 67, false) && key(mut s, 91, false)
+    let expected: [i32; 8] = [59,49,-49,-59,56,9,-9,-56]
+    assert s.tx.count == expected.len()
+    for i in 0..expected.len() { assert s.tx.events[i * 4 + 1] == expected[i] }
+    for n in s.owners { assert n == 0 }
+}
+
+test "Option Tab sends just the Windows key without Alt" {
+    let s = Session { win: false, tx: Packet {} }
+    assert key(mut s, 58, true) && key(mut s, 48, true)
+    assert key(mut s, 48, false) && key(mut s, 58, false)
+    assert s.tx.count == 2 && s.tx.events[1] == 92 && s.tx.events[5] == -92
+    assert key(mut s, 58, true) && key(mut s, 49, true)
+    assert s.owners[164] == 1 && s.owners[32] == 1
+}
+
+test "dictation respects both modifier orders and either Shift key" {
+    for first in [160i32, 164] {
+        let s = Session { win: true, tx: Packet {} }
+        let other = if first == 160 { 164 } else { 161 }
+        assert key(mut s, first, true) && key(mut s, other, true)
+        assert key(mut s, 77, true)
+        assert s.owners[55] == 1 && s.owners[58] == 0 && s.owners[46] == 1
+        assert s.owners[56] + s.owners[60] == 1
+        assert key(mut s, 77, false) && key(mut s, other, false) && key(mut s, first, false)
+        for n in s.owners { assert n == 0 }
+    }
+}
+
+test "Mac dictation becomes Shift Alt M on Windows" {
+    let s = Session { win: false, tx: Packet {} }
+    assert key(mut s, 55, true) && key(mut s, 56, true) && key(mut s, 46, true)
+    assert s.owners[162] == 0 && s.owners[164] == 1
+    assert s.owners[160] == 1 && s.owners[77] == 1
+    assert key(mut s, 55, false) && key(mut s, 56, false) && key(mut s, 46, false)
+    for n in s.owners { assert n == 0 }
+}
+
+test "a button resolves Windows as Command before the click" {
+    provide { Platform } {
+        let s = Session { win: true, ready: true, sending: true, tx: Packet {} }
+        assert key(mut s, 91, true)
+        assert local(mut s, Input { kind: 5, a: 1, b: 1 })
+        assert s.tx.events[1] == 56 && s.tx.events[4] == 5
+        assert key(mut s, 91, false)
+        assert s.tx.count == 3 && s.tx.events[9] == -56
+    }
+}

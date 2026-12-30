@@ -19,7 +19,7 @@ fn best_slot(a: u64, b: u64, previous: bool) -> i32 {
 
 priv fn run_version(address: str, offline: bool, previous: bool) needs { Updates, std.sys.Stdio } fails { std.sys.IoError } {
     if Updates.init() == 0 {
-        std.sys.Stdio.write_out("No se pudo iniciar el verificador.\n")?
+        std.sys.Stdio.write_out("Could not initialize the verifier.\n")?
         return
     }
     let a = Updates.installed(0)
@@ -28,24 +28,24 @@ priv fn run_version(address: str, offline: bool, previous: bool) needs { Updates
     if !offline && !previous {
         let next = Updates.latest()
         if next == 0 {
-            std.sys.Stdio.write_out("No se pudo verificar la ultima version. Usando la copia local.\n")?
+            std.sys.Stdio.write_out("Could not verify the latest version. Using the local copy.\n")?
         } else if next > a && next > b {
             let target = if a >= b { 1 } else { 0 }
             if Updates.install(target) != 0 {
                 slot = target
-                std.sys.Stdio.write_out("Actualizacion verificada e instalada.\n")?
+                std.sys.Stdio.write_out("Update verified and installed.\n")?
             } else {
-                std.sys.Stdio.write_out("Descarga o firma incorrectas. Se conserva la version actual.\n")?
+                std.sys.Stdio.write_out("Download or signature check failed. Keeping the current version.\n")?
             }
         }
     }
     Updates.clean()
     if slot < 0 {
-        std.sys.Stdio.write_out("No hay una version firmada disponible para ese modo.\n")?
+        std.sys.Stdio.write_out("No signed version is available for this mode.\n")?
         return
     }
     if Updates.execute(slot,address) == 0 {
-        std.sys.Stdio.write_out("No se pudo abrir Enlace. Comprueba la IP y la carpeta de instalacion.\n")?
+        std.sys.Stdio.write_out("Could not launch Enlace. Check the IP address and installation directory.\n")?
     }
 }
 
@@ -53,7 +53,7 @@ pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() < 1 || args.len() > 2 || (args.len() == 2 && args[1] != "--offline" && args[1] != "--previous") {
-            std.sys.Stdio.write_out("Uso: iniciar IP_DEL_OTRO_EQUIPO [--offline | --previous]\n")?
+            std.sys.Stdio.write_out("Usage: iniciar PEER_IP [--offline | --previous]\n")?
             return
         }
         let offline = args.len() == 2 && args[1] == "--offline"

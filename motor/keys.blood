@@ -26,7 +26,7 @@ fn vk_to_mac(vk: i32) -> i32 {
 }
 
 // The right control key remains Control for terminals. Preserve Alt on
-// both sides so Alt+Space arrives as Option+Space for Raycast.
+// both sides for ordinary chords. The session resolves app-specific shortcuts.
 fn translate(win: bool, key: i32) -> i32 {
     if win {
         let vk = match key {
@@ -46,7 +46,7 @@ fn translate(win: bool, key: i32) -> i32 {
     }
 }
 
-test "Keychron editing, Windows, terminal and Raycast" {
+test "Keychron editing, Windows, terminal and physical Option" {
     assert translate(true, 162) == 55
     assert translate(true, 91) == 55
     assert translate(true, 67) == 8

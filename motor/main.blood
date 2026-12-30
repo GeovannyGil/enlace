@@ -40,9 +40,9 @@ fn measure(id: u64, echo: bool) needs { Platform, std.sys.Stdio } fails { std.sy
         }
     }
     if n == 0 {
-        std.sys.Stdio.write_out("Sin respuesta. Comprueba el modo echo, la IP, el archivo de pareja y el firewall.\n")?
+        std.sys.Stdio.write_out("No response. Check echo mode, IP, pairing key and firewall.\n")?
     } else {
-        std.sys.Stdio.write_out("RTT en microsegundos | p50=${times[(n - 1) / 2]} p95=${times[(n * 95 - 1) / 100]} p99=${times[(n * 99 - 1) / 100]} max=${times[n - 1]} sin_respuesta=${300 - n}/300\n")?
+        std.sys.Stdio.write_out("RTT in microseconds | p50=${times[(n - 1) / 2]} p95=${times[(n * 95 - 1) / 100]} p99=${times[(n * 99 - 1) / 100]} max=${times[n - 1]} unanswered=${300 - n}/300\n")?
     }
 }
 
@@ -60,7 +60,7 @@ pub fn main() fails { std.sys.IoError } {
                 }
             } else { -1 }
         if role < 0 {
-            std.sys.Stdio.write_out("Enlace | enlace keygen | enlace win|mac|probe|echo IP_DEL_OTRO_EQUIPO\n")?
+            std.sys.Stdio.write_out("Enlace | enlace keygen | enlace win|mac|probe|echo PEER_IP\n")?
             return
         }
         let ip = if role == 0 { "" } else { args[1] }
