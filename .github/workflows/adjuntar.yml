@@ -1,0 +1,51 @@
+name: Adjuntar archivos verificados a un borrador
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Versión sin prefijo v
+        required: true
+        type: string
+      commit:
+        description: SHA del commit de distribución con los archivos en la raíz
+        required: true
+        type: string
+      checksums:
+        description: SHA256 del archivo de sumas de distribución
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  adjuntar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ inputs.version }}
+      COMMIT: ${{ inputs.commit }}
+      EXPECTED: ${{ inputs.checksums }}
+    steps:
+      - name: Comprobar la distribución sin ejecutar su contenido
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          git init --quiet
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$COMMIT"
+          files=("Enlace-$VERSION.zip" SHA256SUMS.txt enlace{.exe,-mac,-mac-intel,-linux}{,.sig})
+          for file in DISTRIBUTION.sha256 "${files[@]}"; do
+            git show "$COMMIT:$file" > "$file"
+          done
+          echo "$EXPECTED  DISTRIBUTION.sha256" | sha256sum -c -
+          sha256sum "${files[@]}" | cmp - DISTRIBUTION.sha256
+      - name: Adjuntar al borrador existente sin sustituir archivos
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == true ]]
+          gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            "Enlace-$VERSION.zip" SHA256SUMS.txt enlace{.exe,-mac,-mac-intel,-linux}{,.sig}
