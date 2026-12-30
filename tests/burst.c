@@ -1,0 +1,57 @@
+// Deterministic receive-side fixture. No sockets, timers, or platform input.
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct {
+    uint64_t origin,echo,serial,ack,first,count;
+    int32_t width,height,x,y,sx,sy,events[64];
+} Packet;
+typedef struct { uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered; } Timing;
+static uint64_t now=100000, n, waits;
+uint64_t el_now(void) { return now; }
+uint64_t el_open(int role,const void *ip,size_t len) { return 42; }
+int el_start(void) { return 1; }
+void el_stop(void) {}
+int el_width(void) { return 1920; }
+int el_height(void) { return 1080; }
+void el_send(const void *data) {}
+void el_capture(int enable,int y) {}
+void el_release(void) {}
+void el_status(int code) {}
+void el_report(const Timing *t) {
+    printf("burst=%llu delayed=%llu excess=%llu\n",
+        (unsigned long long)t->burst,(unsigned long long)t->delayed,(unsigned long long)t->excess);
+}
+void el_inject(int kind,int a,int b) {
+    printf("event %d %d %d\n",kind,a,b);
+}
+int el_recv(Packet *p) {
+    if(n==26 || (n==1 && waits==0) || (n==25 && waits<2)) return 0;
+    n++;
+    memset(p,0,sizeof *p);
+    p->origin=10; p->echo=42; p->width=1920; p->height=1080;
+    p->serial=(4294967296ULL+n*1000)*65536+n;
+    p->x=100+n; p->y=80;
+    if(n==1) {
+        p->first=1; p->count=1; p->events[0]=1;
+    } else if(n==26) {
+        p->first=4; p->count=1; p->events[0]=2;
+    } else {
+        p->first=2;
+        if(n>=8) {
+            p->count=1; p->events[0]=5; p->events[1]=1;
+            p->events[2]=108; p->events[3]=80;
+        }
+        if(n>=12) {
+            p->count=2; p->events[4]=5; p->events[5]=-1;
+            p->events[6]=112; p->events[7]=80;
+        }
+    }
+    return 1;
+}
+int el_poll(int32_t *e,int us) {
+    // Hold the receiver for 24 ms, then release 24 datagrams at once.
+    waits++; now+=waits==1?24000:1000;
+    if(n==26) { e[0]=7; return 1; }
+    return 0;
+}

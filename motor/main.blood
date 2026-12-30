@@ -1,0 +1,78 @@
+namespace motor
+
+fn measure(id: u64, echo: bool) needs { Platform, std.sys.Stdio } fails { std.sys.IoError } {
+    let p = Packet {}
+    let e = Input {}
+    if echo {
+        Platform.status(4)
+        loop {
+            if Platform.recv(mut p) != 0 {
+                p.echo = p.origin
+                p.origin = id
+                Platform.send(p)
+            }
+            if Platform.poll(mut e, 10000) != 0 { break }
+        }
+        return
+    }
+    let request = Packet { origin: id }
+    let times: [u64; 300] = [0; 300]
+    let n: u64 = 0
+    for i in 1..=300 {
+        request.serial = i
+        let begin = Platform.now()
+        Platform.send(request)
+        loop {
+            if Platform.recv(mut p) != 0 && p.echo == id && p.serial == i {
+                let elapsed = Platform.now() - begin
+                let j = n
+                loop {
+                    if j == 0 || times[j - 1] <= elapsed { break }
+                    times[j] = times[j - 1]
+                    j -= 1
+                }
+                times[j] = elapsed
+                n += 1
+                break
+            }
+            if Platform.now() - begin >= 30000 { break }
+            if Platform.poll(mut e, 1000) != 0 { return }
+        }
+    }
+    if n == 0 {
+        std.sys.Stdio.write_out("Sin respuesta. Comprueba el modo echo, la IP, el archivo de pareja y el firewall.\n")?
+    } else {
+        std.sys.Stdio.write_out("RTT en microsegundos | p50=${times[(n - 1) / 2]} p95=${times[(n * 95 - 1) / 100]} p99=${times[(n * 99 - 1) / 100]} max=${times[n - 1]} sin_respuesta=${300 - n}/300\n")?
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let role: i32 = if args.len() == 1 && args[0] == "keygen" { 0 }
+            else if args.len() == 2 {
+                match args[0] {
+                    "win" => 1,
+                    "mac" => 2,
+                    "probe" => 3,
+                    "echo" => 4,
+                    _ => -1,
+                }
+            } else { -1 }
+        if role < 0 {
+            std.sys.Stdio.write_out("Enlace | enlace keygen | enlace win|mac|probe|echo IP_DEL_OTRO_EQUIPO\n")?
+            return
+        }
+        let ip = if role == 0 { "" } else { args[1] }
+        provide { Platform } {
+            let id = Platform.open(role, ip)
+            if id == 0 { return }
+            defer Platform.stop()
+            if role == 3 || role == 4 {
+                measure(id, role == 4)?
+            } else {
+                session(id, role == 1)
+            }
+        }
+    }
+}

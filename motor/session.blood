@@ -1,0 +1,275 @@
+namespace motor
+
+struct Session {
+    tx: Packet
+    win: bool
+    remote_w: i32 = 0
+    remote_h: i32 = 0
+    seen: u64 = 0
+    last_rx: u64 = 0
+    last_tx: u64 = 0
+    ready: bool = false
+    sending: bool = false
+    receiving: bool = false
+    dragging: i32 = 0
+    scroll_x: i32 = 0
+    scroll_y: i32 = 0
+    last_x: i32 = -1
+    last_y: i32 = -1
+    dirty: bool = true
+    refresh: i32 = 0
+    timing: Timing = Timing {}
+    pending_motion: bool = false
+    newest_x: i32 = 0
+    newest_y: i32 = 0
+    held: [bool; 256] = [false; 256]
+    owners: [i32; 256] = [0; 256]
+}
+
+fn leave(mut s: Session) -> bool needs { Platform } {
+    s.sending = false
+    s.refresh = 0
+    s.dragging = 0
+    s.held = [false; 256]
+    s.owners = [0; 256]
+    Platform.capture(0, scale(s.tx.y, s.remote_h, s.tx.height))
+    s.dirty = true
+    push(mut s.tx, 2, 0)
+}
+
+fn key(mut s: Session, physical: i32, down: bool) -> bool {
+    if physical < 0 || physical > 255 { return true }
+    let target = translate(s.win, physical)
+    if target < 0 { return true }
+    let i = physical.to_u64()
+    let j = target.to_u64()
+    if down && !s.held[i] {
+        s.held[i] = true
+        s.owners[j] += 1
+        if s.owners[j] > 1 { return true }
+    } else if !down {
+        if !s.held[i] { return true }
+        s.held[i] = false
+        s.owners[j] -= 1
+        if s.owners[j] > 0 { return true }
+    }
+    let code = if down { target + 1 } else { -(target + 1) }
+    push(mut s.tx, 4, code)
+}
+
+fn local(mut s: Session, e: Input) -> bool needs { Platform } {
+    if e.kind == 7 { return false }
+    if !s.ready { return true }
+    if !s.sending {
+        if e.kind != 1 { return true }
+        if s.receiving {
+            Platform.report(s.timing)
+            s.pending_motion = false
+            // The other physical pointer crossed the seam. Its request
+            // to release must precede the reverse entry in the same frame.
+            Platform.release()
+            s.receiving = false
+            if !push(mut s.tx, 6, 0) { return false }
+        }
+        s.tx.x = start_x(s.win, s.remote_w)
+        s.tx.y = scale(e.a, s.tx.height, s.remote_h)
+        s.tx.sx = 0
+        s.tx.sy = 0
+        s.sending = true
+        s.dirty = true
+        Platform.capture(1, e.a)
+        return push(mut s.tx, 1, 0)
+    }
+    s.dirty = true
+    if e.kind == 6 { return leave(mut s) }
+    if e.kind == 2 || e.kind == 3 { s.refresh = 2 }
+    if e.kind == 2 {
+        s.tx.x = clamp(s.tx.x + e.a, s.remote_w - 1)
+        s.tx.y = clamp(s.tx.y + e.b, s.remote_h - 1)
+        if s.dragging == 0 && back(s.win, s.tx.x, e.a, s.remote_w) {
+            return leave(mut s)
+        }
+    } else if e.kind == 3 {
+        s.tx.sx += e.a
+        s.tx.sy += e.b
+    } else if e.kind == 4 {
+        return key(mut s, e.a, e.b != 0)
+    } else if e.kind == 5 {
+        let code = if e.b != 0 { e.a } else { -e.a }
+        if e.b != 0 { s.dragging += 1 } else if s.dragging > 0 { s.dragging -= 1 }
+        return push(mut s.tx, 5, code)
+    }
+    true
+}
+
+fn position(mut s: Session, x: i32, y: i32) needs { Platform } {
+    if x != s.last_x || y != s.last_y {
+        s.last_x = x
+        s.last_y = y
+        let begin = Platform.now()
+        Platform.inject(2, clamp(x, s.tx.width - 1), clamp(y, s.tx.height - 1))
+        let cost = Platform.now() - begin
+        if cost > s.timing.inject_us { s.timing.inject_us = cost }
+    }
+}
+
+fn scroll(mut s: Session, sx: i32, sy: i32) -> bool needs { Platform } {
+    let dx = sx.to_i64() - s.scroll_x.to_i64()
+    let dy = sy.to_i64() - s.scroll_y.to_i64()
+    if dx < -1000000 || dx > 1000000 || dy < -1000000 || dy > 1000000 { return false }
+    if dx != 0 || dy != 0 {
+        Platform.inject(3, dx.to_i32(), dy.to_i32())
+        s.scroll_x = sx
+        s.scroll_y = sy
+    }
+    true
+}
+
+fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
+    if !valid(p, s.tx.origin, s.tx.echo, s.seen) {
+        if !s.ready && p.origin != 0 && p.origin != s.tx.origin && p.echo == 0 {
+            s.tx.echo = p.origin
+            s.dirty = true
+        }
+        return true
+    }
+    if !s.ready {
+        if Platform.start() == 0 { return false }
+        s.tx.echo = p.origin
+        s.ready = true
+        s.dirty = true
+        Platform.status(1)
+    }
+    if s.receiving { observe(mut s.timing, s.seen, p.serial, now - s.last_rx) }
+    s.last_rx = now
+    s.seen = p.serial
+    s.remote_w = p.width
+    s.remote_h = p.height
+    confirm(mut s.tx, p.ack)
+    if p.count > 0 { s.dirty = true }
+    for i in 0..p.count {
+        let id = p.first + i
+        if id <= s.tx.ack { continue }
+        if id != s.tx.ack + 1 { return false }
+        s.tx.ack = id
+        let kind = p.events[4 * i]
+        let code = p.events[4 * i + 1]
+        if kind == 1 {
+            if s.sending {
+                // Simultaneous crossings cancel, rather than creating a loop.
+                if !leave(mut s) { return false }
+                continue
+            }
+            Platform.release()
+            s.receiving = true
+            s.timing = Timing {}
+            s.pending_motion = false
+            s.last_x = -1
+            s.scroll_x = 0
+            s.scroll_y = 0
+        } else if kind == 2 {
+            if s.receiving && !scroll(mut s, p.events[4 * i + 2], p.events[4 * i + 3]) {
+                return false
+            }
+            Platform.release()
+            if s.receiving { Platform.report(s.timing) }
+            s.receiving = false
+            s.pending_motion = false
+        } else if kind == 6 && s.sending {
+            if !leave(mut s) { return false }
+        } else if s.receiving && (kind == 4 || kind == 5) {
+            position(mut s, p.events[4 * i + 2], p.events[4 * i + 3])
+            if code == 0 || code < -256 || code > 256 { return false }
+            let n = if code > 0 { code } else { -code }
+            let down = if code > 0 { 1 } else { 0 }
+            if kind == 4 {
+                Platform.inject(4, n - 1, down)
+            } else if n <= 3 {
+                Platform.inject(5, n, down)
+            }
+        }
+    }
+    if s.receiving {
+        // Only motion may be superseded. Transitions above always use
+        // their original position, and a scroll needs its target first.
+        s.newest_x = p.x
+        s.newest_y = p.y
+        s.pending_motion = true
+        if p.sx != s.scroll_x || p.sy != s.scroll_y {
+            flush_motion(mut s)
+            return scroll(mut s, p.sx, p.sy)
+        }
+    }
+    true
+}
+
+fn flush_motion(mut s: Session) needs { Platform } {
+    if s.receiving && s.pending_motion {
+        let x = s.newest_x
+        let y = s.newest_y
+        position(mut s, x, y)
+        s.pending_motion = false
+    }
+}
+
+fn session(id: u64, win: bool) needs { Platform } {
+    let s = Session { win, tx: Packet { origin: id, width: Platform.width(), height: Platform.height() } }
+    let e = Input {}
+    let p = Packet {}
+    let started = Platform.now()
+    loop {
+        let now = Platform.now()
+        if s.ready && now - s.last_rx > 500000 {
+            Platform.status(2)
+            break
+        }
+        if !s.ready && now - started > 60000000 {
+            Platform.status(3)
+            break
+        }
+        // Bounded nonblocking drain. Never wait for a batch to fill.
+        let batch: u64 = 0
+        for _i in 0..32 {
+            if Platform.recv(mut p) == 0 { break }
+            batch += 1
+            if !receive(mut s, p, Platform.now()) { return }
+        }
+        if s.receiving && batch > s.timing.burst { s.timing.burst = batch }
+        flush_motion(mut s)
+        now = Platform.now()
+        let interval = send_interval(s.tx.count > 0, s.refresh)
+        if s.dirty || now - s.last_tx >= interval {
+            if !s.dirty && s.refresh > 0 { s.refresh -= 1 }
+            s.tx.serial = serial_after(s.tx.serial, now - started)
+            Platform.send(s.tx)
+            s.last_tx = now
+            s.dirty = false
+        }
+        let wait = if batch == 32 { 0 }
+            else if s.tx.count > 0 || s.refresh > 0 || s.receiving { 1000 }
+            else { 5000 }
+        if Platform.poll(mut e, wait) != 0 && !local(mut s, e) { break }
+    }
+    if s.receiving { Platform.report(s.timing) }
+}
+
+test "two physical keys sharing Command cannot release it early" {
+    let s = Session { win: true, tx: Packet {} }
+    assert key(mut s, 162, true)
+    assert key(mut s, 91, true)
+    assert key(mut s, 162, false)
+    assert s.tx.count == 1
+    assert key(mut s, 91, false)
+    assert s.tx.count == 2 && s.tx.events[5] == -56
+}
+
+test "the local keyboard never enters the network queue" {
+    provide { Platform } {
+        let s = Session { win: true, ready: true, tx: Packet {} }
+        for i in 0..256 {
+            assert local(mut s, Input { kind: 4, a: i.to_i32(), b: 1 })
+            assert local(mut s, Input { kind: 4, a: i.to_i32(), b: 0 })
+        }
+        assert s.tx.count == 0
+    }
+}

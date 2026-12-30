@@ -1,0 +1,140 @@
+namespace motor
+
+@repr(C)
+struct Packet {
+    origin: u64 = 0
+    echo: u64 = 0
+    serial: u64 = 0
+    ack: u64 = 0
+    first: u64 = 1
+    count: u64 = 0
+    width: i32 = 0
+    height: i32 = 0
+    x: i32 = 0
+    y: i32 = 0
+    sx: i32 = 0
+    sy: i32 = 0
+    events: [i32; 64] = [0; 64]
+}
+
+@repr(C) @derive(Copy)
+struct Input {
+    kind: i32 = 0
+    a: i32 = 0
+    b: i32 = 0
+}
+
+extern service Platform {
+    fn open(role: i32, ip: [u8]) -> u64 = "el_open"
+    fn start() -> i32 = "el_start"
+    fn stop() = "el_stop"
+    fn now() -> u64 = "el_now"
+    fn width() -> i32 = "el_width"
+    fn height() -> i32 = "el_height"
+    fn send(p: Packet) = "el_send"
+    fn recv(mut p: Packet) -> i32 = "el_recv"
+    fn poll(mut event: Input, wait_us: i32) -> i32 = "el_poll"
+    fn capture(enable: i32, y: i32) = "el_capture"
+    fn inject(kind: i32, a: i32, b: i32) = "el_inject"
+    fn release() = "el_release"
+    fn report(t: Timing) = "el_report"
+    fn status(code: i32) = "el_status"
+}
+
+// One wire image, all little-endian. Four words per transition, anchored
+// to the position at the instant it happened. Motion consumes no slots.
+fn push(mut p: Packet, kind: i32, data: i32) -> bool {
+    if p.count >= 16 { return false }
+    let i = p.count * 4
+    p.events[i] = kind
+    p.events[i + 1] = data
+    // An exit carries the final cumulative scroll, in case the last
+    // motion datagram was lost immediately before crossing back.
+    p.events[i + 2] = if kind == 2 { p.sx } else { p.x }
+    p.events[i + 3] = if kind == 2 { p.sy } else { p.y }
+    p.count += 1
+    true
+}
+
+fn confirm(mut p: Packet, ack: u64) {
+    if ack < p.first || ack >= p.first + p.count { return }
+    let n = ack - p.first + 1
+    p.first += n
+    p.count -= n
+    for i in 0..p.count * 4 { p.events[i] = p.events[i + n * 4] }
+    for i in p.count * 4..64 { p.events[i] = 0 }
+}
+
+fn valid(p: Packet, own: u64, peer: u64, seen: u64) -> bool {
+    p.origin != 0 && p.origin != own && p.echo == own &&
+    (peer == 0 || p.origin == peer) && p.serial > seen &&
+    p.count <= 16 && p.first > 0 && p.first < 1000000000000 &&
+    p.width >= 64 && p.width <= 65536 && p.height >= 64 && p.height <= 65536
+}
+
+fn clamp(v: i32, max: i32) -> i32 {
+    if v < 0 { 0 } else if v > max { max } else { v }
+}
+
+fn scale(y: i32, from_h: i32, to_h: i32) -> i32 {
+    (clamp(y, from_h - 1).to_i64() * (to_h - 1).to_i64() / (from_h - 1).to_i64()).to_i32()
+}
+
+// The Keychron is on the right. On entry, leave a small margin so a
+// one-pixel reversal cannot bounce the pointer back through the seam.
+fn start_x(win: bool, width: i32) -> i32 {
+    if win { width - 9 } else { 8 }
+}
+
+fn back(win: bool, x: i32, dx: i32, width: i32) -> bool {
+    if win { dx > 0 && x >= width - 1 } else { dx < 0 && x <= 0 }
+}
+
+test "no duplicated or missing clicks when the first datagram is lost" {
+    let p = Packet { x: 15, y: 30 }
+    assert push(mut p, 5, 1)
+    p.x = 25
+    assert push(mut p, 5, -1)
+    assert p.events[2] == 15 && p.events[6] == 25
+    confirm(mut p, 1)
+    confirm(mut p, 1)
+    assert p.count == 1 && p.first == 2 && p.events[1] == -1
+    confirm(mut p, 2)
+    assert p.count == 0 && p.first == 3
+}
+
+test "bound queue and reject unrelated acknowledgements" {
+    let p = Packet {}
+    for i in 0..16 { assert push(mut p, 4, i.to_i32()) }
+    assert !push(mut p, 4, 1)
+    confirm(mut p, 99)
+    assert p.count == 16
+    confirm(mut p, 16)
+    assert p.count == 0
+}
+
+test "session freshness and reordering" {
+    let p = Packet { origin: 1, echo: 2, serial: 5, width: 1920, height: 1080 }
+    assert valid(p, 2, 1, 4)
+    assert !valid(p, 3, 1, 4)
+    assert !valid(p, 2, 3, 4)
+    assert !valid(p, 2, 1, 5)
+    assert !valid(p, 2, 1, 6)
+}
+
+test "screen geometry and return" {
+    assert scale(1079, 1080, 900) == 899
+    assert scale(0, 900, 1080) == 0
+    assert back(true, 1919, 2, 1920)
+    assert !back(true, 1919, -1, 1920)
+    assert back(false, 0, -1, 1920)
+    assert !back(false, start_x(false, 1920), -1, 1920)
+}
+
+test "an exit retains the last scroll even without a motion datagram" {
+    let p = Packet { sx: -21, sy: 120 }
+    assert push(mut p, 2, 0)
+    p.sx = 0
+    p.sy = 0
+    assert p.events[2] == -21 && p.events[3] == 120
+}

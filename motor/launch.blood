@@ -1,0 +1,74 @@
+namespace motor.launch
+
+// The launcher runs before input capture and exits after starting the engine.
+// Only local files authenticated by the pinned channel key are candidates.
+extern service Updates {
+    fn init() -> i32 = "el_update_init"
+    fn installed(slot: i32) -> u64 = "el_installed"
+    fn latest() -> u64 = "el_latest"
+    fn install(slot: i32) -> i32 = "el_install"
+    fn clean() = "el_clean"
+    fn execute(slot: i32, address: [u8]) -> i32 = "el_execute"
+}
+
+fn best_slot(a: u64, b: u64, previous: bool) -> i32 {
+    if a == 0 && b == 0 { return -1 }
+    if previous && (a == 0 || b == 0 || a == b) { return -1 }
+    if (a >= b) != previous { 0 } else { 1 }
+}
+
+priv fn run_version(address: str, offline: bool, previous: bool) needs { Updates, std.sys.Stdio } fails { std.sys.IoError } {
+    if Updates.init() == 0 {
+        std.sys.Stdio.write_out("No se pudo iniciar el verificador.\n")?
+        return
+    }
+    let a = Updates.installed(0)
+    let b = Updates.installed(1)
+    let slot = best_slot(a,b,previous)
+    if !offline && !previous {
+        let next = Updates.latest()
+        if next == 0 {
+            std.sys.Stdio.write_out("No se pudo verificar la ultima version. Usando la copia local.\n")?
+        } else if next > a && next > b {
+            let target = if a >= b { 1 } else { 0 }
+            if Updates.install(target) != 0 {
+                slot = target
+                std.sys.Stdio.write_out("Actualizacion verificada e instalada.\n")?
+            } else {
+                std.sys.Stdio.write_out("Descarga o firma incorrectas. Se conserva la version actual.\n")?
+            }
+        }
+    }
+    Updates.clean()
+    if slot < 0 {
+        std.sys.Stdio.write_out("No hay una version firmada disponible para ese modo.\n")?
+        return
+    }
+    if Updates.execute(slot,address) == 0 {
+        std.sys.Stdio.write_out("No se pudo abrir Enlace. Comprueba la IP y la carpeta de instalacion.\n")?
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 1 || args.len() > 2 || (args.len() == 2 && args[1] != "--offline" && args[1] != "--previous") {
+            std.sys.Stdio.write_out("Uso: iniciar IP_DEL_OTRO_EQUIPO [--offline | --previous]\n")?
+            return
+        }
+        let offline = args.len() == 2 && args[1] == "--offline"
+        let previous = args.len() == 2 && args[1] == "--previous"
+        provide { Updates } {
+            run_version(args[0], offline, previous)?
+        }
+    }
+}
+
+test "prefer highest verified version, never fall back to an invalid slot" {
+    assert best_slot(3000,3001,false) == 1
+    assert best_slot(3000,3001,true) == 0
+    assert best_slot(4000,3001,true) == 1
+    assert best_slot(4000,0,true) == -1
+    assert best_slot(0,3001,false) == 1
+    assert best_slot(0,0,false) == -1
+}

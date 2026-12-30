@@ -1,0 +1,76 @@
+namespace motor
+
+// Keep the wire layout compatible with 0.1, which only compares serials.
+// High bits = monotonic microseconds since startup plus a version marker.
+// Low 16 bits = rolling packet number. No wall clock leaves the machine.
+fn serial_after(previous: u64, elapsed: u64) -> u64 {
+    let tick = 4294967296 + elapsed
+    if tick <= previous / 65536 { tick = previous / 65536 + 1 }
+    tick * 65536 + (previous % 65536 + 1) % 65536
+}
+
+@repr(C) @derive(Copy)
+struct Timing {
+    samples: u64 = 0
+    gaps: u64 = 0
+    delayed: u64 = 0
+    excess: u64 = 0
+    burst: u64 = 0
+    inject_us: u64 = 0
+    numbered: u64 = 0
+}
+
+fn observe(mut t: Timing, prev: u64, next: u64, dt: u64) {
+    t.samples += 1
+    if prev < 281474976710656 || next <= prev { return }
+    t.numbered += 1
+    let delta = (65536 + next % 65536 - prev % 65536) % 65536
+    if delta > 1 { t.gaps += delta - 1 }
+    // Compare intervals, not absolute timestamps from unrelated clocks.
+    let sent = next / 65536 - prev / 65536
+    if dt > sent {
+        let extra = dt - sent
+        if extra > t.excess { t.excess = extra }
+        if extra >= 12000 { t.delayed += 1 }
+    }
+}
+
+fn send_interval(pending: bool, copies: i32) -> u64 {
+    if copies == 2 { 4000 }
+    else if pending { 6000 }
+    else if copies == 1 { 8000 }
+    else { 50000 }
+}
+
+test "serial is ordered even on the same clock tick and at counter wrap" {
+    let a = serial_after(0, 150)
+    let b = serial_after(a, 150)
+    assert b > a
+    let c = b / 65536 * 65536 + 65535
+    let d = serial_after(c, 151)
+    assert d > c && d % 65536 == 0
+    let t = Timing {}
+    observe(mut t, c, d, 1)
+    assert t.gaps == 0
+}
+
+test "distinguish source idle time from a delayed burst" {
+    let t = Timing {}
+    let a = serial_after(0, 1)
+    let b = serial_after(a, 50001)
+    let c = serial_after(b, 51001)
+    let d = serial_after(c, 52001)
+    observe(mut t, a, b, 50000)
+    assert t.delayed == 0 && t.excess == 0
+    observe(mut t, b, d, 22000)
+    assert t.gaps == 1 && t.delayed == 1 && t.excess == 20000
+    observe(mut t, 1, 2, 40000)
+    assert t.numbered == 2
+}
+
+test "refresh after movement before resuming idle heartbeats" {
+    assert send_interval(false, 2) == 4000
+    assert send_interval(true, 1) == 6000
+    assert send_interval(false, 1) == 8000
+    assert send_interval(false, 0) == 50000
+}

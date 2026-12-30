@@ -1,0 +1,61 @@
+namespace motor
+
+// Index = macOS virtual key; value = Windows VK for the same position.
+// Zero marks a key outside the supported set. Layout/IME stays local.
+fn mac_to_vk(key: i32) -> i32 {
+    let table: [i32; 128] = [
+        65,83,68,70,72,71,90,88,67,86,226,66,81,87,69,82,
+        89,84,49,50,51,52,54,53,187,57,55,189,56,48,221,79,
+        85,219,73,80,13,76,74,222,75,186,220,188,191,78,77,190,
+        9,32,192,8,0,27,92,91,160,20,164,162,161,165,163,0,
+        0,110,0,106,0,107,0,144,0,0,0,111,0,0,109,0,
+        0,0,96,97,98,99,100,101,102,103,0,104,105,0,0,0,
+        116,117,118,114,119,120,0,122,0,0,0,0,0,121,0,123,
+        0,0,45,36,33,46,115,35,113,34,112,37,39,40,38,0
+    ]
+    if key < 0 || key >= 128 { return 0 }
+    table[key.to_u64()]
+}
+
+fn vk_to_mac(vk: i32) -> i32 {
+    if vk <= 0 { return -1 }
+    for i in 0..128 {
+        if mac_to_vk(i.to_i32()) == vk { return i.to_i32() }
+    }
+    -1
+}
+
+// The right control key remains Control for terminals. Preserve Alt on
+// both sides so Alt+Space arrives as Option+Space for Raycast.
+fn translate(win: bool, key: i32) -> i32 {
+    if win {
+        let vk = match key {
+            162 | 17 => 91,
+            18 => 164,
+            16 => 160,
+            _ => key,
+        }
+        vk_to_mac(vk)
+    } else {
+        match mac_to_vk(key) {
+            91 => 162,
+            92 => 91,
+            0 => -1,
+            other => other,
+        }
+    }
+}
+
+test "Keychron editing, Windows, terminal and Raycast" {
+    assert translate(true, 162) == 55
+    assert translate(true, 91) == 55
+    assert translate(true, 67) == 8
+    assert translate(true, 86) == 9
+    assert translate(true, 163) == 62
+    assert translate(true, 164) == 58
+    assert translate(true, 32) == 49
+    assert translate(false, 55) == 162
+    assert translate(false, 54) == 91
+    assert translate(false, 8) == 67
+    assert translate(true, 255) == -1
+}
