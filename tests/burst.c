@@ -1,25 +1,36 @@
 // Deterministic receive-side fixture. No sockets, timers, or platform input.
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 typedef struct {
     uint64_t origin,echo,serial,ack,first,count;
     int32_t width,height,x,y,sx,sy,events[64];
 } Packet;
-typedef struct { uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered,timestamps,queue_peak,ingress_extra,loop_peak,late_ingress; } Timing;
+typedef struct { uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered,timestamps,queue_peak,ingress_extra,loop_peak,late_ingress,elapsed_us,over_25,over_50,requests; } Timing;
 static uint64_t now=100000, n, waits;
+static int jitter;
 uint64_t el_now(void) { return now; }
-uint64_t el_open(int role,const void *ip,size_t len) { return 42; }
+uint64_t el_open(int role,const void *ip,size_t len) { jitter=getenv("TEST_JITTER")!=NULL; return 42; }
 int el_start(void) { return 1; }
 void el_stop(void) {}
 int el_width(void) { return 1920; }
 int el_height(void) { return 1080; }
-void el_send(const void *data) {}
+void el_send(const void *data) {
+    const Packet *p=data;
+    if(p->count) printf("transition %d %d\n",p->events[0],p->events[1]);
+}
 void el_capture(int enable,int y) {}
 void el_release(void) {}
 void el_status(int code) {}
 void el_link_report(const Timing *fast,const Timing *slow) { puts("unexpected test"); }
 void el_report(const Timing *t) {
+    if(jitter) {
+        printf("batch=%llu peak=%llu over25=%llu over50=%llu requests=%llu\n",
+            (unsigned long long)t->burst,(unsigned long long)t->ingress_extra,
+            (unsigned long long)t->over_25,(unsigned long long)t->over_50,(unsigned long long)t->requests);
+        return;
+    }
     if(t->queue_peak!=23000 || t->ingress_extra!=0 || t->loop_peak!=24000) puts("timing mismatch");
     printf("burst=%llu delayed=%llu excess=%llu\n",
         (unsigned long long)t->burst,(unsigned long long)t->delayed,(unsigned long long)t->excess);
@@ -28,9 +39,20 @@ void el_inject(int kind,int a,int b) {
     printf("event %d %d %d\n",kind,a,b);
 }
 int32_t el_socket_delay(void) {
+    if(jitter) return 0;
     return (n>=2 && n<=25) ? (int32_t)(25-n)*1000 : 0;
 }
 int el_recv(Packet *p) {
+    if(jitter) {
+        // Three arrival stalls, each followed by 31 absolute positions.
+        if(n>=95 || n>=1+waits*31) return 0;
+        n++;
+        *p=(Packet){.origin=10,.echo=42,.width=1920,.height=1080,
+            .serial=(4294967296ULL+n*4000)*65536+n,.x=100+n,.y=80,.first=2};
+        if(n==1) { p->first=1; p->count=1; p->events[0]=1; }
+        if(n==95) { p->ack=1; p->count=1; p->events[0]=2; }
+        return 1;
+    }
     if(n==26 || (n==1 && waits==0) || (n==25 && waits<2)) return 0;
     n++;
     memset(p,0,sizeof *p);
@@ -55,6 +77,12 @@ int el_recv(Packet *p) {
     return 1;
 }
 int el_poll(int32_t *e,int us) {
+    if(jitter) {
+        if(n==95) { e[0]=7; return 1; }
+        const int gaps[]={131351,34000,69000,4000};
+        now+=gaps[waits++];
+        return 0;
+    }
     // Hold the receiver for 24 ms, then release 24 datagrams at once.
     waits++; now+=waits==1?24000:1000;
     if(n==26) { e[0]=7; return 1; }

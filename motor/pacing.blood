@@ -1,0 +1,115 @@
+namespace motor
+
+// Ask for a short reduction only after repeated late arrivals during motion.
+// A slow event loop or a single delayed packet is insufficient evidence.
+@derive(Copy)
+struct Pacing {
+    window_end: u64 = 0
+    strikes: u64 = 0
+    next_request: u64 = 0
+    entry_id: u64 = 0
+    reduced_until: u64 = 0
+}
+
+fn late_motion(mut s: Session, now: u64) {
+    if s.win || !s.receiving { return }
+    if now >= s.pace.window_end {
+        s.pace.window_end = now + 500000
+        s.pace.strikes = 0
+    }
+    s.pace.strikes += 1
+    if s.pace.strikes < 3 || now < s.pace.next_request || s.tx.count != 0 { return }
+    // Use the existing ordered transition channel. Never queue feedback
+    // behind a user action or send an extra stream of acknowledgements.
+    if push(mut s.tx, 8, 8) {
+        s.dirty = true
+        s.timing.requests += 1
+        s.pace.next_request = now + 750000
+        s.pace.strikes = 0
+    }
+}
+
+fn accept_pace(mut s: Session, ack: u64, code: i32, now: u64) {
+    if !s.win || !s.sending || code != 8 || ack < s.pace.entry_id { return }
+    s.pace.reduced_until = now + 1000000
+}
+
+fn motion_period(pace: Pacing, now: u64) -> u64 {
+    if now < pace.reduced_until { 8000 } else { 2000 }
+}
+
+test "three late motion arrivals trigger a bounded pacing request" {
+    let s = Session { win: false, receiving: true, tx: Packet {} }
+    late_motion(mut s, 100)
+    late_motion(mut s, 100000)
+    late_motion(mut s, 600000)
+    late_motion(mut s, 700000)
+    assert s.tx.count == 0
+    late_motion(mut s, 750000)
+    assert s.tx.count == 1 && s.tx.events[0] == 8 && s.tx.events[1] == 8
+    confirm(mut s.tx, 1)
+    for i in 0..10 { late_motion(mut s, 800000 + i * 10000) }
+    assert s.tx.count == 0 && s.timing.requests == 1
+    s.receiving = false
+    for i in 0..10 { late_motion(mut s, 2000000 + i * 10000) }
+    assert s.tx.count == 0
+}
+
+test "stale or wrong direction requests cannot slow a new crossing" {
+    let s = Session { win: true, sending: true, tx: Packet {}, pace: Pacing { entry_id: 7 } }
+    accept_pace(mut s, 6, 8, 100000)
+    accept_pace(mut s, 7, 80, 100000)
+    assert motion_period(s.pace, 100000) == 2000
+    accept_pace(mut s, 7, 8, 100000)
+    assert motion_period(s.pace, 1099999) == 8000
+    assert motion_period(s.pace, 1100000) == 2000
+    s.win = false
+    accept_pace(mut s, 7, 8, 2000000)
+    assert motion_period(s.pace, 2000000) == 2000
+}
+
+test "reduced pacing preserves the final position and never holds a click" {
+    provide { Platform } {
+        let s = Session { win: true, ready: true, sending: true, remote_w: 1920, remote_h: 1080,
+            tx: Packet { x: 1500 }, pace: Pacing { reduced_until: 2000000 } }
+        let sent: u64 = 0
+        for i in 0..1000 {
+            let now = 100000 + i * 1000
+            assert local(mut s, Input { kind: 2, a: -1 })
+            if transmit_due(s, now) {
+                if sent == 0 { assert i == 0 }
+                transmitted(mut s, now)
+                sent += 1
+            }
+        }
+        assert sent == 125 && s.motion_waiting && s.tx.x == 500
+        assert transmit_due(s, 1100000)
+        transmitted(mut s, 1100000)
+        assert local(mut s, Input { kind: 2, a: -5 })
+        assert !transmit_due(s, 1101000)
+        assert local(mut s, Input { kind: 5, a: 1, b: 1 })
+        assert transmit_due(s, 1101000) && s.tx.events[2] == 495
+    }
+}
+
+test "refresh does not double the rate during a slower stream" {
+    let s = Session { win: true, sending: true, tx: Packet {}, dirty: false, refresh: 2,
+        motion_due: 18000, last_tx: 10000 }
+    assert !transmit_due(s, 14000) && transmit_due(s, 18000)
+    assert push(mut s.tx, 4, 10)
+    assert transmit_due(s, 16000)
+}
+
+test "a pacing transition takes effect once even during retries" {
+    provide { Platform } {
+        let s = Session { win: true, ready: true, sending: true, tx: Packet { origin: 42, echo: 10 },
+            pace: Pacing { entry_id: 1 } }
+        let p = Packet { origin: 10, echo: 42, ack: 1, serial: 1, width: 1920, height: 1080 }
+        assert push(mut p, 8, 8)
+        assert receive(mut s, p, 100000)
+        assert s.pace.reduced_until == 1100000 && s.tx.ack == 1
+        p.serial = 2
+        assert receive(mut s, p, 200000)
+        assert s.pace.reduced_until == 1100000
+    }
+}

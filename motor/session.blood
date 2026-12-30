@@ -20,6 +20,7 @@ struct Session {
     refresh: i32 = 0
     motion_waiting: bool = false
     motion_due: u64 = 0
+    pace: Pacing = Pacing {}
     guard_until: u64 = 0
     entered_at: u64 = 0
     link: LinkCheck = LinkCheck {}
@@ -39,6 +40,7 @@ fn leave(mut s: Session) -> bool needs { Platform } {
     s.sending = false
     s.refresh = 0
     s.motion_due = 0
+    s.pace = Pacing {}
     s.motion_waiting = false
     s.dragging = 0
     s.deferred = -1
@@ -70,6 +72,7 @@ fn local(mut s: Session, e: Input) -> bool needs { Platform } {
         s.tx.y = scale(e.a, s.tx.height, s.remote_h)
         s.tx.sx = 0
         s.tx.sy = 0
+        s.pace = Pacing { entry_id: s.tx.first + s.tx.count }
         s.sending = true
         s.dirty = true
         Platform.capture(1, e.a)
@@ -156,7 +159,11 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
     let age = Platform.socket_delay()
     if s.receiving {
         observe(mut s.timing, s.seen, p.serial, now - s.last_rx)
+        let late = s.timing.late_ingress
         sample_socket(mut s.timing, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
+        if s.timing.late_ingress > late && p.count == 0 && (p.x != s.newest_x || p.y != s.newest_y) {
+            late_motion(mut s, now)
+        }
     }
     if !s.win && s.link.phase != 0 {
         if link_interval(s.link.phase) == 2000 {
@@ -179,7 +186,9 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
         s.tx.ack = id
         let kind = p.events[4 * i]
         let code = p.events[4 * i + 1]
-        if kind == 7 {
+        if kind == 8 {
+            accept_pace(mut s, p.ack, code, now)
+        } else if kind == 7 {
             link_marker(mut s, code, now)
         } else if kind == 1 {
             cancel_link(mut s)
@@ -191,6 +200,7 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
             Platform.release()
             s.receiving = true
             s.timing = Timing {}
+            s.pace = Pacing {}
             s.pending_motion = false
             s.last_x = -1
             s.scroll_x = 0
@@ -241,15 +251,22 @@ fn flush_motion(mut s: Session) needs { Platform } {
 }
 
 fn transmit_due(s: Session, now: u64) -> bool {
-    s.dirty || (s.win && s.link.phase != 0 && now - s.last_tx >= link_interval(s.link.phase)) ||
-        (s.motion_waiting && now >= s.motion_due) ||
+    if s.dirty { return true }
+    // A pending position replaces the scheduled post-motion refresh.
+    // Unacknowledged user transitions keep their own retry deadline.
+    if s.motion_waiting {
+        return now >= s.motion_due || (s.tx.count > 0 && now - s.last_tx >= 6000)
+    }
+    // An early refresh between slower mouse reports must not defeat backoff.
+    if s.refresh > 0 && s.tx.count == 0 && now < s.motion_due { return false }
+    (s.win && s.link.phase != 0 && now - s.last_tx >= link_interval(s.link.phase)) ||
         now - s.last_tx >= send_interval(s.tx.count > 0, s.refresh)
 }
 
 fn transmitted(mut s: Session, now: u64) {
     if s.motion_waiting {
         s.motion_waiting = false
-        s.motion_due = now + 2000
+        s.motion_due = now + motion_period(s.pace, now)
     } else if !s.dirty && s.refresh > 0 {
         s.refresh -= 1
     }

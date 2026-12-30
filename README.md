@@ -1,4 +1,4 @@
-# Enlace 0.4.2
+# Enlace 0.4.3
 
 Share a keyboard, mouse and trackpad between a Mac on the left and a Windows PC on the right. Move through the inner edge to switch computers. Press **F12 on the sending keyboard** to return. On a Mac keyboard you may need Fn+F12.
 
@@ -8,7 +8,7 @@ Share a keyboard, mouse and trackpad between a Mac on the left and a Windows PC 
 
 ## Updating from an earlier release
 
-Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.4.2 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
+Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.4.3 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
 
 ## Keyboard shortcuts
 
@@ -54,6 +54,8 @@ On Windows run
 6. Try crossing without held buttons or modifiers. The Windows mouse goes left to enter the Mac. The Mac trackpad goes right to enter Windows. After returning you can swipe straight back through the edge. During the first 90 ms near the seam, small reversals are ignored for switching screens. Test with an empty document before using important applications. To stop, return to local control and press Ctrl+C in the terminal. Restart both peers if the connection times out.
 
 ### Measuring pauses
+
+Version 0.4.3 uses [adaptive pacing](DESIGN.md#adaptive-pacing-in-043) for Windows-to-Mac motion. Repeated late arrivals can increase the motion interval from 2 to 8 ms for one second at a time. Compare `ingress_25ms` and `ingress_50ms` over similar `duration_ms` values. The `pace_requests` field shows whether the Mac requested backoff. This experiment leaves keyboard shortcuts, clicks, drags and scroll timing unchanged.
 
 Move the Windows mouse in circles on the Mac for 20 seconds, then press F12. The Mac prints an `ENLACE RX` summary. Compare `ingress_12ms` relative to `timestamps`, plus `extra_max_us`, `ingress_extra_us`, `queue_max_us` and `loop_max_us`. If possible repeat with both machines on Ethernet. Windows reports whether its UDP priority request was accepted at startup. See [the measurement guide](DESIGN.md) for interpretation. Only aggregate counts and timings are printed.
 

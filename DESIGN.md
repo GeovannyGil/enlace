@@ -14,7 +14,13 @@ The switcher translates the held modifier before sending Tab. Repeated Tab and S
 
 Each 72-byte little-endian header precedes up to 16 outstanding transitions of 16 bytes each. Key and button transitions carry the pointer coordinates from the event. The receiver applies each identifier once and checks the final scroll total on exit. A 32-packet drain processes queued input without waiting for a full batch. It can skip obsolete intermediate positions, which may affect drawing. A synthetic 24 ms pause with 24 queued positions and a drag requires three position injections instead of replaying all 24.
 
-Windows transmits the first pointer position after idle immediately. During continuous motion it combines pointer-only reports within 2 ms of a previous motion transmission. Each delta updates the absolute position, even near screen edges. When movement stops the next due send includes the final position. Clicks, keys, drags, scrolling and screen changes bypass the rate limit. Unacknowledged transitions normally retry after about 6 ms. After movement stops, two state refreshes are scheduled about 4 and 8 ms apart. The idle heartbeat interval is 50 ms. Missed packets, OS scheduling and timers can change these timings. A full input queue, exhausted transition window or 500 ms without valid traffic ends the session. The receiver attempts to release pressed keys and buttons on shutdown.
+Windows transmits the first pointer position after idle immediately. During ordinary continuous motion it combines pointer-only reports within 2 ms of a previous motion transmission. Each delta updates the absolute position, even near screen edges. When movement stops the next due send includes the final position. Clicks, keys, drags, scrolling and screen changes bypass the rate limit. Unacknowledged transitions normally retry after about 6 ms. After movement stops, two state refreshes are scheduled about 4 and 8 ms apart. The idle heartbeat interval is 50 ms. Missed packets, OS scheduling and timers can change these timings. A full input queue, exhausted transition window or 500 ms without valid traffic ends the session. The receiver attempts to release pressed keys and buttons on shutdown.
+
+### Adaptive pacing in 0.4.3
+
+The Mac counts changing positions with at least 12 ms of estimated excess arrival time and no outstanding transitions in that datagram. Three such arrivals within a 500 ms window can request a brief reduction in traffic. This requires valid socket timestamps. The receiver sends reliable transition kind 8, code 8, only when its own transition queue is empty, at most once every 750 ms. The Windows sender checks that the request acknowledges the current crossing and applies it once.
+
+For one second after a request, the interval between ordinary Windows motion reports increases from 2 to 8 ms. Renewals can extend it. The first position after idle and input transitions remain immediate. A pending position supersedes the post-motion refresh. A crossing resets the state. The tradeoff is up to 6 ms of additional intentional spacing during backoff. A receiver cannot recover positions while packets are still in flight. This experiment targets queued traffic and does not predict movement.
 
 ### Wireless delivery in 0.4.1
 
@@ -37,12 +43,15 @@ The sequence field contains relative transmission time in microseconds and a rol
 | ingress_extra_us | Maximum excess interval at kernel arrival relative to transmission |
 | loop_max_us | Longest receiver loop interval, including waits and processing |
 | ingress_12ms | Intervals with at least 12 ms of excess at socket arrival, estimated from consecutive valid timestamps |
+| duration_ms | Elapsed time across receiver intervals, including idle time |
+| ingress_25ms, ingress_50ms | Nested counts of intervals with at least 25 or 50 ms of excess arrival time |
+| pace_requests | Requests sent by the Mac to temporarily reduce motion traffic |
 
 A high ingress value with a small local queue is consistent with delayed delivery before the socket timestamp. A high queue and a long loop suggest receiver scheduling or processing. These maxima can occur at different times. Driver batching and clock adjustments affect estimates. The metrics cannot prove a Wi-Fi cause or identify delays before capture. Compare equivalent 20-second movements, screen settings and polling rates on Wi-Fi and Ethernet when possible.
 
 ## Idle link check
 
-With both peers on 0.4.2, the first Windows F12 return after at least 10 seconds of uninterrupted remote control starts a bounded check. Windows sends authenticated idle updates on the existing socket in four three-second phases targeting 2, 8, 8 and 2 ms intervals. Reliable transition kind 7 brackets the phases. The test runs while both computers have local control. The Windows keyboard hook is removed before the check starts. Windows requests 1 ms timer precision until completion or cancellation. A new crossing takes priority and cancels the check. Restart both peers to repeat.
+With both peers on 0.4.2 or newer, the first Windows F12 return after at least 10 seconds of uninterrupted remote control starts a bounded check. Windows sends authenticated idle updates on the existing socket in four three-second phases targeting 2, 8, 8 and 2 ms intervals. Reliable transition kind 7 brackets the phases. The test runs while both computers have local control. The Windows keyboard hook is removed before the check starts. Windows requests 1 ms timer precision until completion or cancellation. A new crossing takes priority and cancels the check. Restart both peers to repeat.
 
 The Mac groups equal-duration phases under `fast` and `slow` in `ENLACE LINK`. Compare `samples` to confirm the actual arrival rates differ. Check `stamps` for usable timestamps. If available, `late` counts excess arrival intervals of at least 12 ms and `max_us` is the largest excess. The `gaps` count includes reordered or missing serials. Compare delay counts over the equal time windows as well as peak delay. An improvement at the slower rate suggests a pacing experiment. These measurements cannot isolate the router, radio, OS or driver. The test does not automatically change live pacing.
 

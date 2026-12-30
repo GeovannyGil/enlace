@@ -23,10 +23,15 @@ struct Timing {
     ingress_extra: u64 = 0
     loop_peak: u64 = 0
     late_ingress: u64 = 0
+    elapsed_us: u64 = 0
+    over_25: u64 = 0
+    over_50: u64 = 0
+    requests: u64 = 0
 }
 
 fn observe(mut t: Timing, prev: u64, next: u64, dt: u64) {
     t.samples += 1
+    t.elapsed_us += dt
     if prev < 281474976710656 || next <= prev { return }
     t.numbered += 1
     let delta = (65536 + next % 65536 - prev % 65536) % 65536
@@ -94,6 +99,8 @@ fn sample_socket(mut t: Timing, prev: u64, next: u64, dt: u64, before: i32, age:
         let extra = elapsed - expected
         if extra > t.ingress_extra { t.ingress_extra = extra }
         if extra >= 12000 { t.late_ingress += 1 }
+        if extra >= 25000 { t.over_25 += 1 }
+        if extra >= 50000 { t.over_50 += 1 }
     }
 }
 
@@ -106,5 +113,5 @@ test "distinguish socket backlog from uneven packet delivery" {
     sample_socket(mut t, a, b, 104000, 10, 10)
     assert t.ingress_extra == 100000
     sample_socket(mut t, a, b, 200000, 10, -1)
-    assert t.timestamps == 2 && t.late_ingress == 1 && t.ingress_extra == 100000
+    assert t.timestamps == 2 && t.late_ingress == 1 && t.over_25 == 1 && t.over_50 == 1 && t.ingress_extra == 100000
 }

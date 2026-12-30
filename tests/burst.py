@@ -1,5 +1,6 @@
 """Inject a 24-packet backlog into the real Blood event loop."""
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -19,4 +20,12 @@ with tempfile.TemporaryDirectory() as temp:
         "event 2 112 80", "event 5 1 0",
         "event 2 125 80",
         "burst=24 delayed=1 excess=23000",
+    ]
+
+    jitter = subprocess.check_output([exe, "mac", "127.0.0.1"], cwd=pkg, text=True, timeout=5,
+                                     env={**os.environ, "TEST_JITTER": "1"})
+    print(jitter)
+    assert jitter.splitlines() == [
+        "event 2 101 80", "event 2 132 80", "event 2 163 80", "event 2 194 80",
+        "transition 8 8", "batch=31 peak=127351 over25=3 over50=2 requests=1",
     ]

@@ -82,7 +82,7 @@ int32_t el_height(void) { return height; }
 // Aggregate timing only. Never log coordinates or key events.
 typedef struct {
     uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered;
-    uint64_t timestamps,queue_peak,ingress_extra,loop_peak,late_ingress;
+    uint64_t timestamps,queue_peak,ingress_extra,loop_peak,late_ingress,elapsed_us,over_25,over_50,requests;
 } Timing;
 void el_report(const Timing *t) {
     printf("ENLACE RX | samples=%" PRIu64 " timed=%" PRIu64
@@ -90,9 +90,12 @@ void el_report(const Timing *t) {
            " extra_max_us=%" PRIu64 " batch_max=%" PRIu64
            " inject_max_us=%" PRIu64 " timestamps=%" PRIu64
            " queue_max_us=%" PRIu64 " ingress_extra_us=%" PRIu64
-           " loop_max_us=%" PRIu64 " ingress_12ms=%" PRIu64 "\n",
+           " loop_max_us=%" PRIu64 " ingress_12ms=%" PRIu64
+           " duration_ms=%" PRIu64 " ingress_25ms=%" PRIu64
+           " ingress_50ms=%" PRIu64 " pace_requests=%" PRIu64 "\n",
            t->samples,t->numbered,t->gaps,t->delayed,t->excess,t->burst,t->inject_us,
-           t->timestamps,t->queue_peak,t->ingress_extra,t->loop_peak,t->late_ingress);
+           t->timestamps,t->queue_peak,t->ingress_extra,t->loop_peak,t->late_ingress,
+           t->elapsed_us/1000,t->over_25,t->over_50,t->requests);
 }
 void el_link_report(const Timing *fast,const Timing *slow) {
     printf("ENLACE LINK | fast_samples=%" PRIu64 " fast_stamps=%" PRIu64
@@ -109,7 +112,7 @@ static void stop_link_timer(void) {
 }
 void el_status(int32_t code) {
     switch (code) {
-    case 1: puts("Enlace 0.4.2 connected. Cross the inner edge. Press F12 on the sender to return."); break;
+    case 1: puts("Enlace 0.4.3 connected. Cross the inner edge. Press F12 on the sender to return."); break;
     case 2: puts("No response for 500 ms. Returning to local control. Restart both peers."); break;
     case 3: puts("No peer after 60 s. Check the IP address, pairing key and firewall."); break;
     case 5:
