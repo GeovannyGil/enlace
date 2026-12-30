@@ -12,7 +12,7 @@ struct Pacing {
 }
 
 fn late_motion(mut s: Session, now: u64) {
-    if s.win || !s.receiving { return }
+    if s.win || (!s.receiving && !adaptive(s.link.phase)) { return }
     if now >= s.pace.window_end {
         s.pace.window_end = now + 500000
         s.pace.strikes = 0
@@ -23,14 +23,15 @@ fn late_motion(mut s: Session, now: u64) {
     // behind a user action or send an extra stream of acknowledgements.
     if push(mut s.tx, 8, 8) {
         s.dirty = true
-        s.timing.requests += 1
+        if adaptive(s.link.phase) { s.link.controlled.requests += 1 }
+        else { s.timing.requests += 1 }
         s.pace.next_request = now + 750000
         s.pace.strikes = 0
     }
 }
 
 fn accept_pace(mut s: Session, ack: u64, code: i32, now: u64) {
-    if !s.win || !s.sending || code != 8 || ack < s.pace.entry_id { return }
+    if !s.win || (!s.sending && !adaptive(s.link.phase)) || code != 8 || ack < s.pace.entry_id { return }
     s.pace.reduced_until = now + 1000000
 }
 

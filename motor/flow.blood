@@ -1,0 +1,70 @@
+namespace motor
+
+// Each fresh serial advances a virtual pointer. A batch delivers just its
+// latest position, like flush_motion. No test input goes to the OS.
+fn flow_gap(mut t: Timing, dt: u64) {
+    if dt == 0 { return }
+    t.updates += 1
+    t.flow_us += dt
+    if dt > t.longest { t.longest = dt }
+    if dt >= 50000 { t.freezes += 1 }
+    if dt > 16667 { t.stale += dt - 16667 }
+}
+
+fn flush_link(mut s: Session, now: u64) {
+    if s.win || s.link.phase == 0 || !s.link.pending { return }
+    if adaptive(s.link.phase) {
+        flow_gap(mut s.link.controlled, now - s.link.delivered)
+    } else {
+        flow_gap(mut s.link.fixed, now - s.link.delivered)
+    }
+    s.link.delivered = now
+    s.link.pending = false
+}
+
+// Send one extra copy only for the first transmission of a new key or
+// button transition. The receiver accepts a given serial once.
+fn duplicate_input(p: Packet, through: u64) -> bool {
+    for i in 0..p.count {
+        if p.first + i <= through { continue }
+        let kind = p.events[4 * i]
+        if kind == 4 || kind == 5 { return true }
+    }
+    false
+}
+
+test "one batched cluster after a long pause counts as one delivery" {
+    let s = Session { win: false, tx: Packet {}, link: LinkCheck { phase: 1, delivered: 1000 } }
+    for _i in 0..30 { s.link.pending = true }
+    flush_link(mut s, 121000)
+    flush_link(mut s, 126000)
+    assert s.link.fixed.updates == 1 && s.link.fixed.freezes == 1
+    assert s.link.fixed.stale == 103333 && s.link.fixed.longest == 120000
+    s.link.phase = 2
+    s.link.pending = true
+    flush_link(mut s, 130000)
+    assert s.link.controlled.updates == 1 && s.link.controlled.freezes == 0
+    assert s.link.controlled.flow_us == 9000 && s.link.controlled.stale == 0
+}
+
+test "the flow thresholds include 50 ms gaps and exclude a normal frame" {
+    let t = Timing {}
+    flow_gap(mut t, 16667)
+    flow_gap(mut t, 49999)
+    flow_gap(mut t, 50000)
+    assert t.freezes == 1 && t.updates == 3 && t.longest == 50000
+    assert t.stale == 66665 && t.flow_us == 116666
+}
+
+test "motion, retries and control signals do not request duplicate sends" {
+    let p = Packet {}
+    assert !duplicate_input(p, 0)
+    assert push(mut p, 1, 0) && push(mut p, 8, 8)
+    assert !duplicate_input(p, 0)
+    assert push(mut p, 4, 42)
+    assert duplicate_input(p, 2) && !duplicate_input(p, 3)
+    confirm(mut p, 2)
+    assert !duplicate_input(p, 3)
+    assert push(mut p, 5, -1)
+    assert duplicate_input(p, 3) && !duplicate_input(p, 4)
+}

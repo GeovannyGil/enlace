@@ -8,6 +8,7 @@ struct Session {
     seen: u64 = 0
     last_rx: u64 = 0
     last_tx: u64 = 0
+    sent_through: u64 = 0
     ready: bool = false
     sending: bool = false
     receiving: bool = false
@@ -166,10 +167,13 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
         }
     }
     if !s.win && s.link.phase != 0 {
-        if link_interval(s.link.phase) == 2000 {
-            link_sample(mut s.link.fast, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
+        s.link.pending = true
+        if adaptive(s.link.phase) {
+            let late = s.link.controlled.late_ingress
+            link_sample(mut s.link.controlled, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
+            if s.link.controlled.late_ingress > late && p.count == 0 { late_motion(mut s, now) }
         } else {
-            link_sample(mut s.link.slow, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
+            link_sample(mut s.link.fixed, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
         }
     }
     s.queue_age = age
@@ -259,7 +263,7 @@ fn transmit_due(s: Session, now: u64) -> bool {
     }
     // An early refresh between slower mouse reports must not defeat backoff.
     if s.refresh > 0 && s.tx.count == 0 && now < s.motion_due { return false }
-    (s.win && s.link.phase != 0 && now - s.last_tx >= link_interval(s.link.phase)) ||
+    (s.win && s.link.phase != 0 && now - s.last_tx >= link_interval(s.link.phase, s.pace, now)) ||
         now - s.last_tx >= send_interval(s.tx.count > 0, s.refresh)
 }
 
@@ -304,10 +308,13 @@ fn session(id: u64, win: bool) needs { Platform } {
         if s.receiving && batch > s.timing.burst { s.timing.burst = batch }
         flush_motion(mut s)
         now = Platform.now()
+        flush_link(mut s, now)
         advance_link(mut s, now)
         if transmit_due(s, now) {
             s.tx.serial = serial_after(s.tx.serial, now - started)
             Platform.send(s.tx)
+            if duplicate_input(s.tx, s.sent_through) { Platform.send(s.tx) }
+            s.sent_through = s.tx.first + s.tx.count - 1
             transmitted(mut s, now)
         }
         let wait = if batch == 32 { 0 }

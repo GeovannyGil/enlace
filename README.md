@@ -1,4 +1,4 @@
-# Enlace 0.4.3
+# Enlace 0.5.0
 
 Share a keyboard, mouse and trackpad between a Mac on the left and a Windows PC on the right. Move through the inner edge to switch computers. Press **F12 on the sending keyboard** to return. On a Mac keyboard you may need Fn+F12.
 
@@ -8,7 +8,7 @@ Share a keyboard, mouse and trackpad between a Mac on the left and a Windows PC 
 
 ## Updating from an earlier release
 
-Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.4.3 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
+Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.5.0 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
 
 ## Keyboard shortcuts
 
@@ -55,11 +55,11 @@ On Windows run
 
 ### Measuring pauses
 
-Version 0.4.3 uses [adaptive pacing](DESIGN.md#adaptive-pacing-in-043) for Windows-to-Mac motion. Repeated late arrivals can increase the motion interval from 2 to 8 ms for one second at a time. Compare `ingress_25ms` and `ingress_50ms` over similar `duration_ms` values. The `pace_requests` field shows whether the Mac requested backoff. This experiment leaves keyboard shortcuts, clicks, drags and scroll timing unchanged.
+1. Start 0.5.0 on both machines. Cross to the Mac with the Windows mouse. Move continuously in circles for 20 seconds, then press F12 on Windows. The Mac prints `ENLACE RX` for actual input.
+2. Stay on your local desktops for 24 seconds. Windows and the Mac now test the connection with virtual motion. The Mac prints two `ENLACE FLOW` lines. Crossing cancels the test. It runs once per launch after the first F12 return from at least 10 seconds of remote control.
+3. Compare `gaps_50ms` and `stale_ms` between the fixed and adaptive windows. Lower is better. If adaptive shows zero `pace_requests`, both windows used the same target interval. Repeat by restarting both peers. Keep network conditions similar and compare several runs before drawing conclusions.
 
-Move the Windows mouse in circles on the Mac for 20 seconds, then press F12. The Mac prints an `ENLACE RX` summary. Compare `ingress_12ms` relative to `timestamps`, plus `extra_max_us`, `ingress_extra_us`, `queue_max_us` and `loop_max_us`. If possible repeat with both machines on Ethernet. Windows reports whether its UDP priority request was accepted at startup. See [the measurement guide](DESIGN.md) for interpretation. Only aggregate counts and timings are printed.
-
-On the first Windows F12 return after at least 10 seconds of continuous remote control, Enlace also compares two packet rates for 12 seconds on the existing connection. Keep both cursors local until the Mac prints `ENLACE LINK`. Crossing cancels the check. It runs at most once per process and does not change mouse settings or send simulated keystrokes. See [the link check](DESIGN.md#idle-link-check) for interpretation.
+The benchmark measures when a new position would be ready for delivery. Actual mouse capture, cursor posting and display refresh are outside this benchmark. See [the measurement guide](DESIGN.md#virtual-motion-benchmark) for interpretation. Only aggregate counts and timings are printed.
 
 To test UDP without capturing input, start `./enlace-mac echo 192.0.2.2` on the Mac and run `.\enlace.exe probe 192.0.2.1` on Windows. Stop echo with Ctrl+C. The probe reports round-trip microseconds for up to 300 responses, counting timeouts separately. Windows receives on UDP 40311 and the Mac on 40312. Probe and echo use 40313 and 40314.
 

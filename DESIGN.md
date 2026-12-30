@@ -49,11 +49,29 @@ The sequence field contains relative transmission time in microseconds and a rol
 
 A high ingress value with a small local queue is consistent with delayed delivery before the socket timestamp. A high queue and a long loop suggest receiver scheduling or processing. These maxima can occur at different times. Driver batching and clock adjustments affect estimates. The metrics cannot prove a Wi-Fi cause or identify delays before capture. Compare equivalent 20-second movements, screen settings and polling rates on Wi-Fi and Ethernet when possible.
 
-## Idle link check
+## Virtual motion benchmark
 
-With both peers on 0.4.2 or newer, the first Windows F12 return after at least 10 seconds of uninterrupted remote control starts a bounded check. Windows sends authenticated idle updates on the existing socket in four three-second phases targeting 2, 8, 8 and 2 ms intervals. Reliable transition kind 7 brackets the phases. The test runs while both computers have local control. The Windows keyboard hook is removed before the check starts. Windows requests 1 ms timer precision until completion or cancellation. A new crossing takes priority and cancels the check. Restart both peers to repeat.
+Both peers must run 0.5.0. The first Windows F12 return after 10 seconds or more of uninterrupted remote control starts the comparison. Local control returns immediately. Windows sends authenticated updates over the existing socket for four six-second phases, in fixed, adaptive, adaptive, fixed order. The fixed target is 2 ms. The adaptive phases use the same 2 ms baseline, threshold, feedback and temporary 8 ms backoff as live input. Reliable kind 7 codes 11 through 15 mark the boundaries. Both timers use the Windows 1 ms precision request. Crossing cancels the test. There is no automatic change to future settings.
 
-The Mac groups equal-duration phases under `fast` and `slow` in `ENLACE LINK`. Compare `samples` to confirm the actual arrival rates differ. Check `stamps` for usable timestamps. If available, `late` counts excess arrival intervals of at least 12 ms and `max_us` is the largest excess. The `gaps` count includes reordered or missing serials. Compare delay counts over the equal time windows as well as peak delay. An improvement at the slower rate suggests a pacing experiment. These measurements cannot isolate the router, radio, OS or driver. The test does not automatically change live pacing.
+Each new serial represents a new virtual position under continuous motion. The Mac counts only the latest position after each receive batch, as in the live motion loop. The phase marker closes the previous interval. A burst delivering 30 queued positions in one batch counts as one update. No test coordinates or input events are posted to the OS. The clock is local to the receiver, so no clock synchronization is needed.
+
+| ENLACE FLOW field | Meaning |
+|---|---|
+| mode, duration_ms | Fixed or adaptive mode and observed duration, about 12 seconds per mode |
+| updates | Intervals between virtual position deliveries |
+| gaps_50ms | Intervals of at least 50 ms without a new delivery |
+| worst_us | Longest delivery gap in microseconds |
+| stale_ms | Sum of time exceeding 16.667 ms per gap, using a nominal 60 Hz frame budget |
+| source_50ms | Sender intervals of at least 50 ms between consecutive sequence numbers |
+| ingress_50ms | At least 50 ms of excess time at socket arrival compared with send intervals |
+| stamps | Number of valid socket timestamps. Zero means ingress measurements are unavailable |
+| pace_requests | Requests for slower reporting. If zero, adaptive and fixed have the same target rate |
+
+Prefer fewer long gaps and less stale time over a single best or worst sample. If the windows differ in duration, compare counts per second and stale time divided by duration. The three gap metrics can overlap. They are not interchangeable. A display refresh is not directly observed. One run cannot isolate a radio, network, driver or application cause. Compare several runs with the same equipment and conditions. The Linux loopback fixture introduces three controlled 68 ms stalls only during the adaptive phase to test detection, not to compare performance.
+
+## Selective redundancy
+
+Inspired by [BloodDesk's native viewer](https://github.com/Dafenxz0/blooddesk/blob/70a46eb6b8e47b1c393f98cc563d6657af841bbf/native/viewer_win32.c#L1205-L1233), Enlace sends a second copy on the first transmission of a new key or button transition. Both use the same serial and transition IDs. Existing ordering and acknowledgement checks suppress duplicates. Later retries and motion-only packets keep a single send. This addresses lost key and button packets. It cannot repair an interruption in motion delivery.
 
 ## Trust boundaries
 

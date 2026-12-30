@@ -83,6 +83,7 @@ int32_t el_height(void) { return height; }
 typedef struct {
     uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered;
     uint64_t timestamps,queue_peak,ingress_extra,loop_peak,late_ingress,elapsed_us,over_25,over_50,requests;
+    uint64_t updates,flow_us,longest,freezes,stale,source_gaps;
 } Timing;
 void el_report(const Timing *t) {
     printf("ENLACE RX | samples=%" PRIu64 " timed=%" PRIu64
@@ -97,13 +98,17 @@ void el_report(const Timing *t) {
            t->timestamps,t->queue_peak,t->ingress_extra,t->loop_peak,t->late_ingress,
            t->elapsed_us/1000,t->over_25,t->over_50,t->requests);
 }
-void el_link_report(const Timing *fast,const Timing *slow) {
-    printf("ENLACE LINK | fast_samples=%" PRIu64 " fast_stamps=%" PRIu64
-           " fast_late=%" PRIu64 " fast_max_us=%" PRIu64 " fast_gaps=%" PRIu64
-           " slow_samples=%" PRIu64 " slow_stamps=%" PRIu64
-           " slow_late=%" PRIu64 " slow_max_us=%" PRIu64 " slow_gaps=%" PRIu64 "\n",
-           fast->samples,fast->timestamps,fast->late_ingress,fast->ingress_extra,fast->gaps,
-           slow->samples,slow->timestamps,slow->late_ingress,slow->ingress_extra,slow->gaps);
+static void print_flow(const char *mode,const Timing *t) {
+    printf("ENLACE FLOW | mode=%s duration_ms=%" PRIu64 " updates=%" PRIu64
+           " gaps_50ms=%" PRIu64 " worst_us=%" PRIu64 " stale_ms=%" PRIu64
+           " source_50ms=%" PRIu64 " ingress_50ms=%" PRIu64
+           " stamps=%" PRIu64 " pace_requests=%" PRIu64 "\n",
+           mode,t->flow_us/1000,t->updates,t->freezes,t->longest,t->stale/1000,
+           t->source_gaps,t->over_50,t->timestamps,t->requests);
+}
+void el_link_report(const Timing *fixed,const Timing *controlled) {
+    print_flow("fixed",fixed);
+    print_flow("adaptive",controlled);
 }
 static void stop_link_timer(void) {
 #ifdef _WIN32
@@ -112,16 +117,16 @@ static void stop_link_timer(void) {
 }
 void el_status(int32_t code) {
     switch (code) {
-    case 1: puts("Enlace 0.4.3 connected. Cross the inner edge. Press F12 on the sender to return."); break;
+    case 1: puts("Enlace 0.5.0 connected. Cross the inner edge. Press F12 on the sender to return."); break;
     case 2: puts("No response for 500 ms. Returning to local control. Restart both peers."); break;
     case 3: puts("No peer after 60 s. Check the IP address, pairing key and firewall."); break;
     case 5:
 #ifdef _WIN32
         link_timer=(timeBeginPeriod(1)==TIMERR_NOERROR);
 #endif
-        puts("Checking network timing for 12 seconds. Cross the edge to cancel.");
+        puts("Comparing fixed and adaptive motion for 24 seconds. Cross the edge to cancel.");
         break;
-    case 6: stop_link_timer(); puts("Network check finished. See ENLACE LINK on the Mac."); break;
+    case 6: stop_link_timer(); puts("Network check finished. See ENLACE FLOW on the Mac."); break;
     case 7: stop_link_timer(); puts("Network check canceled."); break;
     case 4: puts("Echo active without input capture. Press Ctrl+C to stop."); break;
     }

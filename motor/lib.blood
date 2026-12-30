@@ -38,7 +38,7 @@ extern service Platform {
     fn capture(enable: i32, y: i32) = "el_capture"
     fn inject(kind: i32, a: i32, b: i32) = "el_inject"
     fn release() = "el_release"
-    fn link_report(fast: Timing, slow: Timing) = "el_link_report"
+    fn link_report(fixed: Timing, controlled: Timing) = "el_link_report"
     fn report(t: Timing) = "el_report"
     fn status(code: i32) = "el_status"
 }

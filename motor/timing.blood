@@ -27,6 +27,12 @@ struct Timing {
     over_25: u64 = 0
     over_50: u64 = 0
     requests: u64 = 0
+    updates: u64 = 0
+    flow_us: u64 = 0
+    longest: u64 = 0
+    freezes: u64 = 0
+    stale: u64 = 0
+    source_gaps: u64 = 0
 }
 
 fn observe(mut t: Timing, prev: u64, next: u64, dt: u64) {

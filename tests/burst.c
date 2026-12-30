@@ -7,7 +7,8 @@ typedef struct {
     uint64_t origin,echo,serial,ack,first,count;
     int32_t width,height,x,y,sx,sy,events[64];
 } Packet;
-typedef struct { uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered,timestamps,queue_peak,ingress_extra,loop_peak,late_ingress,elapsed_us,over_25,over_50,requests; } Timing;
+typedef struct { uint64_t samples,gaps,delayed,excess,burst,inject_us,numbered,timestamps,queue_peak,ingress_extra,loop_peak,late_ingress,elapsed_us,over_25,over_50,requests;
+    uint64_t updates,flow_us,longest,freezes,stale,source_gaps; } Timing;
 static uint64_t now=100000, n, waits;
 static int jitter;
 uint64_t el_now(void) { return now; }
