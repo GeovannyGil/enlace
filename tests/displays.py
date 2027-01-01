@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as temp:
     shutil.copytree(ROOT / "motor", pkg, ignore=shutil.ignore_patterns(".blood","*.key"))
     src = pkg / "native.c"
     native = src.read_text().split("// Linux runs")[0]
-    send = "send(fd,(const char*)box,(int)(len+EXTRA),0);"
+    send = "send_packet(box,len);"
     assert native.count(send) == 1
     # Exercise loss of the initial layout and duplicate delivery on retry.
     src.write_text(native.replace(send, "{ static int first=1; if(first) { first=0; return; } "

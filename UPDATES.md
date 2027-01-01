@@ -17,13 +17,7 @@ Publish each tested release through GitHub Releases as the standard delivery cha
 Use Linux with Blood 0.0.27, Clang 19, Zig 0.15.2, Python 3.10+ and a C compiler. Update the three-part version in `motor/package.blood` and the startup banner in `motor/native.c`. Keep the original engine asset names for existing launchers.
 
 ```sh
-(cd motor && blood check && blood test && blood lint)
-python3 tests/burst.py
-python3 tests/integration.py
-python3 tests/displays.py
-python3 tests/typing.py
-python3 tests/link.py
-python3 tests/updates.py
+ENLACE_LONG_TEST=1 ./scripts/test.sh
 ./scripts/cross.sh
 python3 scripts/package.py /private/path/channel.secret
 ```

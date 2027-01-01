@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as temp:
     shutil.copytree(root/"motor",pkg,ignore=shutil.ignore_patterns(".blood","*.key"))
     src = pkg/"native.c"
     body = src.read_text().split("// Linux runs")[0]
-    send = "send(fd,(const char*)box,(int)(len+EXTRA),0);"
+    send = "send_packet(box,len);"
     assert body.count(send)==1
     body = body.replace("void el_send(", "static int role_id,delay_send; static uint64_t started;\nvoid el_send(")
     # Hold the third key after forming its send timestamp but before socket arrival.

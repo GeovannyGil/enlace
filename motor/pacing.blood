@@ -18,7 +18,10 @@ fn late_motion(mut s: Session, now: u64) {
         s.pace.strikes = 0
     }
     s.pace.strikes += 1
-    if s.pace.strikes < 3 || now < s.pace.next_request || s.tx.count != 0 { return }
+    if s.pace.strikes < 3 || now < s.pace.next_request { return }
+    // An in-flight RTT request is also diagnostic. It must not suppress
+    // the response to the very stall being measured.
+    if s.tx.count != 0 && (s.tx.count != 1 || s.tx.events[0] != 11) { return }
     // Use the existing ordered transition channel. Never queue feedback
     // behind a user action or send an extra stream of acknowledgements.
     if push(mut s.tx, 8, 8) {
@@ -96,7 +99,7 @@ test "live input ignores backoff from a previous test or an older peer" {
 }
 
 test "refresh does not double the rate during a slower stream" {
-    let s = Session { win: true, sending: true, tx: Packet {}, dirty: false, refresh: 2,
+    let s = Session { win: true, ready: true, sending: true, tx: Packet {}, dirty: false, refresh: 2,
         motion_due: 18000, last_tx: 10000 }
     assert !transmit_due(s, 14000) && transmit_due(s, 18000)
     assert push(mut s.tx, 4, 10)
@@ -115,4 +118,14 @@ test "a pacing transition takes effect once even during retries" {
         assert receive(mut s, p, 200000)
         assert s.pace.reduced_until == 1100000
     }
+}
+
+test "an unacknowledged timing request does not block adaptive feedback" {
+    let s = Session { win: false, link: LinkCheck { phase: 2 }, tx: Packet {} }
+    assert request_sample(mut s.latency, mut s.tx, 1000)
+    for i in 0..3 { late_motion(mut s, 2000 + i * 50000) }
+    assert s.tx.count == 2 && s.tx.events[0] == 11 && s.tx.events[4] == 8
+    sample_reply(mut s.latency, 2, 120000)
+    assert s.latency.pending == 0 && s.latency.count == 1
+    assert percentile(s.latency, 99) == 119000
 }

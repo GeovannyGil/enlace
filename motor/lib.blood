@@ -41,6 +41,7 @@ extern service Platform {
     fn capture(enable: i32, y: i32) = "el_capture"
     fn inject(kind: i32, a: i32, b: i32) = "el_inject"
     fn release() = "el_release"
+    fn latency_report(n: u64, median: u64, p95: u64, p99: u64, peak: u64, over: u64, pending: u64) = "el_latency_report"
     fn link_report(fixed: Timing, controlled: Timing) = "el_link_report"
     fn report(t: Timing) = "el_report"
     fn status(code: i32) = "el_status"

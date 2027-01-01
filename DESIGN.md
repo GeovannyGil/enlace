@@ -47,7 +47,7 @@ Fresh movement supersedes the unposted steps. A repeated refresh of the same tar
 
 Live Windows-to-Mac motion uses the 2 ms target interval. Version 0.5.1 confines adaptive pacing to the comparison below. Older peers can still receive acknowledgements for control messages, but pacing requests cannot slow live motion. The sender adds no prediction or playback delay.
 
-During the adaptive benchmark phases, three arrivals with at least 12 ms of estimated excess delay within a 500 ms window can trigger slower reporting. This requires valid socket timestamps. The receiver sends reliable transition kind 8, code 8, only when its own transition queue is empty, at most once every 750 ms. The Windows sender checks the request acknowledges the current adaptive window. The target interval increases from 2 to 8 ms for one second at a time. Renewals can extend it. A crossing cancels the test and resets the pacing state.
+During the adaptive benchmark phases, three arrivals with at least 12 ms of estimated excess delay within a 500 ms window can trigger slower reporting. This requires valid socket timestamps. The receiver sends reliable transition kind 8, code 8, only when its own transition queue is empty or holds a single RTT request, at most once every 750 ms. The Windows sender checks the request acknowledges the current adaptive window. The target interval increases from 2 to 8 ms for one second at a time. Renewals can extend it. A crossing cancels the test and resets the pacing state.
 
 ### Wireless delivery in 0.4.1
 
@@ -78,9 +78,17 @@ The sequence field contains relative transmission time in microseconds and a rol
 
 A high ingress value with a small local queue is consistent with delayed delivery before the socket timestamp. A high queue and a long loop suggest receiver scheduling or processing. These maxima can occur at different times. Driver batching and clock adjustments affect estimates. The metrics cannot prove a Wi-Fi cause or identify delays before capture. Compare equivalent 20-second movements, screen settings and polling rates on Wi-Fi and Ethernet when possible.
 
+## Startup and latency checks
+
+Before authentication completes, each peer retries every 250 ms regardless of the number of queued displays. New hellos receive an immediate response. A waiting notice clears only the provisional peer echo, keeping the local challenge and validation rules intact. Input hooks start after a valid response. Active sessions retain the 500 ms timeout.
+
+During the virtual comparison the Mac sends at most one input-free kind 11 request every 50 ms when the transition queue is empty. The ordinary authenticated acknowledgement closes the sample. Only one request can be pending. Round trips include both event loops and retries. The bounded table holds 512 samples and uses nearest-rank percentiles. A long pause can suppress new samples. Read the sample count and the FLOW gaps alongside the percentiles. These timings cannot be divided by two to infer a one-way input delay.
+
+Run `python3 tests/latency.py` to time three synthetic Linux loopback runs. Each sends 500 pointer changes interleaved with 500 key transitions over the encrypted transport. The processes share a monotonic clock and use simulated adapters. The interval begins at synthetic enqueue and ends at simulated posting. The test reports coalesced pointer updates separately through the posted count. It excludes device polling, physical networking, OS injection and display refresh.
+
 ## Virtual motion benchmark
 
-Use 0.5.1 or later on both peers for the full report. The first Windows F12 return after 10 seconds or more of uninterrupted remote control starts the comparison. Local control returns immediately. Windows sends authenticated updates over the existing socket for four six-second phases, in fixed, adaptive, adaptive, fixed order. The fixed target is 2 ms. The adaptive phases reproduce the 2 ms baseline and temporary 8 ms backoff used for live input in 0.5.0. Reliable kind 7 codes 11 through 15 mark the boundaries. Both timers use the Windows 1 ms precision request. Crossing cancels the test. There is no automatic change to future settings.
+Version 0.8.1 starts the comparison once, 750 ms after connection if both desktops are local. If remote control is already active at that point, the first Windows F12 return after at least ten seconds of remote control can start it. Local control returns immediately. Windows sends authenticated updates over the existing socket for four six-second phases, in fixed, adaptive, adaptive, fixed order. The fixed target is 2 ms. The adaptive phases reproduce the 2 ms baseline and temporary 8 ms backoff used for live input in 0.5.0. Reliable kind 7 codes 11 through 15 mark the boundaries. Both timers use the Windows 1 ms precision request. Crossing cancels the test. There is no automatic change to future settings.
 
 Each new serial represents a new virtual position under continuous motion. The Mac counts only the latest position after each receive batch, before any live recovery steps. The phase marker closes the previous interval. A burst delivering 30 queued positions in one batch counts as one update. No test coordinates or input events are posted to the OS. The clock is local to the receiver, so no clock synchronization is needed.
 

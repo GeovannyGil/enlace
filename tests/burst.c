@@ -27,6 +27,8 @@ void el_send(const void *data) {
 void el_capture(int enable,int y) {}
 void el_release(void) {}
 void el_status(int code) {}
+void el_latency_report(uint64_t n,uint64_t median,uint64_t p95,uint64_t p99,
+                       uint64_t peak,uint64_t over,uint64_t pending) { puts("unexpected RTT"); }
 void el_link_report(const Timing *fast,const Timing *slow) { puts("unexpected test"); }
 void el_report(const Timing *t) {
     if(jitter) {

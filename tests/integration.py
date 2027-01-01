@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as temp:
     c = src.read_text().split("// Linux runs")[0]
     c += (ROOT / "tests/fake.h").read_text() + "\n#endif\n"
     # Drop the first transition and every fifth datagram. Duplicate the rest.
-    send = "send(fd,(const char*)box,(int)(len+EXTRA),0);"
+    send = "send_packet(box,len);"
     assert c.count(send) == 1
     c = c.replace(send, """{
             static int sent, lost_transition;

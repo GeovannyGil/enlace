@@ -1,6 +1,7 @@
 """Run the full idle link check on loopback with synthetic screen transitions."""
 from pathlib import Path
 import re
+import os
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +19,10 @@ static void system_wait(int us) {
     poll(&p,1,(us+999)/1000);
     if(!live) return;
     int ms=(int)((el_now()-start_us)/1000);
+    if(getenv("AUTO_TEST")) {
+        if(ms>=25900) done=1;
+        return;
+    }
     if(role_id==1 && !step && ms>=100) { step++; enqueue(1,540,0); }
     if(role_id==1 && step==1 && ms>=10300) { step++; enqueue(6,540,0); }
     // Hold the Mac receiver while Windows is still sending.
@@ -29,12 +34,12 @@ static void system_wait(int us) {
     # Delay three sends after their timestamps during the adaptive phase.
     # The same worker makes the following sender gaps visible as well.
     native = src.read_text().split("// Linux runs")[0]
-    send = "send(fd,(const char*)box,(int)(len+EXTRA),0);"
+    send = "send_packet(box,len);"
     assert native.count(send) == 1
     native = native.replace("void el_send(", "static int role_id; static uint64_t start_us;\nvoid el_send(")
     src.write_text(native.replace(send, """{
             static int stalls;
-            if (role_id==1 && live && stalls<3 &&
+            if (role_id==1 && live && !getenv("AUTO_TEST") && stalls<3 &&
                 el_now()-start_us>=17500000+110000*stalls) {
                 stalls++;
                 usleep(68000);
@@ -76,3 +81,27 @@ static void system_wait(int us) {
     assert modes["adaptive"]["source_50ms"] >= 3
     assert modes["adaptive"]["ingress_50ms"] >= 3
     print("OK. Matched windows, induced stalls, adaptive response and no probe input.")
+
+    def check_rtt(log):
+        line = next(x for x in log.splitlines() if x.startswith("ENLACE RTT |"))
+        r = {k:int(v) for k,v in re.findall(r"(\w+)=(\d+)", line)}
+        assert 100 < r["samples"] <= 481 and r["pending"] <= 1
+        assert 0 < r["p50_us"] <= r["p95_us"] <= r["p99_us"] <= r["max_us"]
+        return r
+    check_rtt(mac)
+    peers = [subprocess.Popen([exe,r,"127.0.0.1"], cwd=work, text=True,
+                              env={**os.environ, "AUTO_TEST":"1"}, stdout=subprocess.PIPE)
+             for r in ("win","mac")]
+    try:
+        win, mac = [p.communicate(timeout=32)[0] for p in peers]
+    finally:
+        for proc in peers:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    print(win, mac, sep="\n")
+    assert all(p.returncode == 0 for p in peers)
+    assert win.count("Network check finished") == 1 and mac.count("ENLACE FLOW") == 2
+    assert "inject " not in win+mac and "capture " not in win+mac
+    check_rtt(mac)
+    print("OK. Automatic idle comparison and RTT percentiles without user input.")

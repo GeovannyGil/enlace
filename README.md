@@ -1,4 +1,4 @@
-# Enlace 0.8.0
+# Enlace 0.8.1
 
 Share a keyboard, mouse and trackpad between a Mac desktop on the left and a Windows desktop on the right. Move through the facing outer edge of either desktop to switch computers. Press **F12 on the sending keyboard** to return. On a Mac keyboard you may need Fn+F12.
 
@@ -8,7 +8,20 @@ Share a keyboard, mouse and trackpad between a Mac desktop on the left and a Win
 
 ## Updating from an earlier release
 
-Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.8.0 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
+Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.8.1 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
+
+## Connecting
+
+Start either side first. Input stays local until the authenticated handshake completes. Check that each `ENLACE START` line lists the other computer's `local` address and port as its `peer`. Windows listens on UDP 40311 and the Mac on UDP 40312. If an address changed, correct the IPv4 argument in the other computer's launcher. Keep these addresses private when sharing logs publicly.
+
+After five seconds and then once per minute, `ENLACE WAIT` reports the latest interval. Press Ctrl+C locally to cancel. A successful send only means the OS accepted the datagram.
+
+- With zero received packets, check both launchers, network access and firewall permissions for the application.
+- If packets arrive but none authenticate, check that both working folders contain the same private `enlace.key`. Never paste its contents into a report.
+- If authenticated packets arrive but the handshake stalls, check both versions and restart both sides.
+- A bind error may indicate another instance is already using the port.
+
+After connecting, 500 ms without valid traffic still ends the session and returns control locally. Restart both launchers in that case.
 
 ## Multiple displays
 
@@ -16,7 +29,7 @@ Use extended desktop mode and arrange the displays in the operating system setti
 
 For two stacked monitors on each side, the upper displays connect to each other and the lower displays connect to each other. The primary display can be in either row. Cross the left edge of either Windows monitor or the right edge of either Mac monitor. Entry height is proportional within the matching row. Move up or down to reach the other display on the same computer. Returning through the edge or pressing F12 uses the current row.
 
-With side-by-side displays, the internal edge stays local. Use the outer edge facing the other computer. Run 0.8.0 on both computers for layout-aware routing.
+With two stacked Windows screens and one Mac screen, both left edges lead to the Mac. Enlace scales the combined Windows height to the Mac screen. With side-by-side displays, the internal edge stays local. Use the outer edge facing the other computer. Run 0.8.1 on both computers for layout-aware routing.
 
 ## Keyboard shortcuts
 
@@ -96,9 +109,10 @@ After returning, look for `smoothed` and `settled` in ENLACE RX. The first count
 
 Live Windows-to-Mac motion now uses a fixed 2 ms target interval. Adaptive pacing is confined to the benchmark. It cannot change live pointer behavior. The first position after idle, key transitions, clicks, drags and scrolls still bypass the interval.
 
-1. Start 0.8.0 on both machines. Cross to the Mac with the Windows mouse. Move continuously in circles for 20 seconds, then press F12 on Windows. The Mac prints `ENLACE RX` for actual input.
-2. Stay on your local desktops for 24 seconds. Windows and the Mac now test the connection with virtual motion. The Mac prints two `ENLACE FLOW` lines. Crossing cancels the test. It runs once per launch after the first F12 return from at least 10 seconds of remote control.
-3. Compare `gaps_50ms` and `stale_ms` between the fixed and adaptive windows. Lower is better. If adaptive shows zero `pace_requests`, both windows used the same target interval. Repeat by restarting both peers. Keep network conditions similar and compare several runs before drawing conclusions.
+1. Open both launchers. Stay on the local desktops for 25 seconds after connection. The automatic comparison sends virtual updates for 24 seconds. Crossing to the other computer cancels the running test immediately.
+2. Read the two `ENLACE FLOW` lines on the Mac. Compare `gaps_50ms` and `stale_ms` between the fixed and adaptive windows. Lower is better. If adaptive shows zero `pace_requests`, both windows used the same target interval.
+3. Read `ENLACE RTT` on the Mac for round-trip times in microseconds, including retries. Check the median, p95, p99, maximum, and `rtt_50ms` count. A pending sample is excluded. Restart both peers to repeat the test.
+4. For live diagnostics, cross to the Mac, move or type, and press F12 on Windows. The Mac prints `ENLACE RX` and, after typing, `ENLACE KEYS`. Compare with `ENLACE TX` on Windows.
 
 For each gap of at least 50 ms, the Mac estimates how much time passed before the first usable packet reached the socket and how much elapsed afterward. Compare `before_ms` and `after_ms`. Missing timestamps are counted separately as `unknown`.
 
@@ -122,6 +136,6 @@ blood lint
 blood build motor.main --release -o ../enlace
 ```
 
-Use an .exe suffix on Windows. For a local development build run the engine directly with `win PEER_IP` or `mac PEER_IP`. On Linux run `python3 tests/burst.py`, `python3 tests/integration.py`, `python3 tests/displays.py`, `python3 tests/typing.py`, `python3 tests/link.py` and `python3 tests/updates.py` from the root. The integration fixture needs two free loopback UDP ports. See [UPDATES.md](UPDATES.md) for release builds.
+Use an .exe suffix on Windows. For a local development build run the engine directly with `win PEER_IP` or `mac PEER_IP`. Run `./scripts/test.sh` on Linux for the full automated suite. Set `ENLACE_LONG_TEST=1` to include a 61-second startup delay. The tests use temporary keys and loopback UDP ports 40311, 40312, 40321 and 40322. See [UPDATES.md](UPDATES.md) for release builds.
 
 MIT license for Enlace. The vendored libhydrogen library uses the ISC license. Additional notices are under `licencias`.

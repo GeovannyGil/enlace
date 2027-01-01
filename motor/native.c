@@ -11,6 +11,7 @@
 #include <timeapi.h>
 static int link_timer;
 #else
+#include <errno.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/uio.h>
@@ -140,6 +141,12 @@ static void print_flow(const char *mode,const Timing *t) {
            t->before_socket,t->after_socket,t->mixed,t->unclassified,
            t->pre_us/1000,t->post_us/1000);
 }
+void el_latency_report(uint64_t n,uint64_t median,uint64_t p95,uint64_t p99,
+                       uint64_t peak,uint64_t over,uint64_t pending) {
+    printf("ENLACE RTT | samples=%" PRIu64 " p50_us=%" PRIu64 " p95_us=%" PRIu64
+           " p99_us=%" PRIu64 " max_us=%" PRIu64 " rtt_50ms=%" PRIu64
+           " pending=%d\n",n,median,p95,p99,peak,over,pending!=0);
+}
 void el_link_report(const Timing *fixed,const Timing *controlled) {
     print_flow("fixed",fixed);
     print_flow("adaptive",controlled);
@@ -149,11 +156,46 @@ static void stop_link_timer(void) {
     if(link_timer) { timeEndPeriod(1); link_timer=0; }
 #endif
 }
+#define ENLACE_VERSION "0.8.1"
+static struct {
+    int waiting, last_error;
+    unsigned sent, received, authenticated, errors;
+} startup;
+static int socket_error(void) {
+#ifdef _WIN32
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+static void record_socket_error(void) {
+    int error=socket_error();
+#ifdef _WIN32
+    if(error==WSAEWOULDBLOCK || error==WSAEINTR) return;
+#else
+    if(error==EAGAIN || error==EWOULDBLOCK || error==EINTR) return;
+#endif
+    startup.errors++;
+    startup.last_error=error;
+}
+static void report_wait(void) {
+    printf("ENLACE WAIT | sent=%u received=%u authenticated=%u errors=%u last_error=%d\n",
+           startup.sent,startup.received,startup.authenticated,startup.errors,startup.last_error);
+    if(startup.authenticated)
+        puts("Handshake incomplete. Check that both peers are running the same version.");
+    else if(startup.received)
+        puts("Packets arrived but none authenticated. Check that both folders use the same enlace.key.");
+    else
+        puts("No packets from the configured peer. Compare local and peer addresses on both computers, then check network and firewall permissions.");
+    puts("Still waiting. Press Ctrl+C locally to stop.");
+    startup.sent=startup.received=startup.authenticated=startup.errors=0;
+    startup.last_error=0;
+}
 void el_status(int32_t code) {
     switch (code) {
-    case 1: puts("Enlace 0.8.0 connected. Cross the inner edge. Press F12 on the sender to return."); break;
+    case 1: startup.waiting=0; puts("Enlace " ENLACE_VERSION " connected. Cross the inner edge. Press F12 on the sender to return."); break;
     case 2: puts("No response for 500 ms. Returning to local control. Restart both peers."); break;
-    case 3: puts("No peer after 60 s. Check the IP address, pairing key and firewall."); break;
+    case 3: report_wait(); break;
     case 5:
 #ifdef _WIN32
         link_timer=(timeBeginPeriod(1)==TIMERR_NOERROR);
@@ -248,11 +290,31 @@ uint64_t el_open(int32_t role,const uint8_t *ip,size_t len) {
     me.sin_family=peer.sin_family=AF_INET;
     me.sin_port=htons(40310+role);
     peer.sin_port=htons(40310+(role%2?role+1:role-1));
+    if(inet_pton(AF_INET,host,&peer.sin_addr)!=1) {
+        fputs("Invalid peer IPv4 address.\n",stderr); return 0;
+    }
     fd=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
-    if(inet_pton(AF_INET,host,&peer.sin_addr)!=1 ||
-       bind(fd,(struct sockaddr*)&me,sizeof me)!=0 ||
-       connect(fd,(struct sockaddr*)&peer,sizeof peer)!=0) {
-        fputs("Cannot open UDP. Check the IPv4 address and port.\n",stderr); return 0;
+    if(bind(fd,(struct sockaddr*)&me,sizeof me)!=0) {
+        fprintf(stderr,"Cannot bind UDP port %u (error %d). Is Enlace already running?\n",
+                (unsigned)ntohs(me.sin_port),socket_error());
+        return 0;
+    }
+    if(connect(fd,(struct sockaddr*)&peer,sizeof peer)!=0) {
+        fprintf(stderr,"Cannot open UDP to %s (error %d). Check the network route.\n",host,socket_error());
+        return 0;
+    }
+    if(role<=2) {
+        char local[16]="unknown";
+#ifdef _WIN32
+        int size=sizeof me;
+#else
+        socklen_t size=sizeof me;
+#endif
+        if(getsockname(fd,(struct sockaddr*)&me,&size)==0)
+            inet_ntop(AF_INET,&me.sin_addr,local,sizeof local);
+        printf("ENLACE START | version=" ENLACE_VERSION " local=%s:%u peer=%s:%u\n",
+               local,(unsigned)ntohs(me.sin_port),host,(unsigned)ntohs(peer.sin_port));
+        startup.waiting=1;
     }
 #ifdef _WIN32
     if(role==1) {
@@ -283,6 +345,13 @@ uint64_t el_open(int32_t role,const uint8_t *ip,size_t len) {
     return id?id:1;
 }
 
+static void send_packet(const uint8_t *box,size_t len) {
+    int n=(int)send(fd,(const char*)box,(int)(len+EXTRA),0);
+    if(startup.waiting) {
+        if(n<0) record_socket_error();
+        else startup.sent++;
+    }
+}
 void el_send(const void *data) {
     uint8_t box[MAX_PACKET+EXTRA];
     uint64_t count;
@@ -290,7 +359,7 @@ void el_send(const void *data) {
     if(count>16) return;
     size_t len=HEADER+16*count;
     if(hydro_secretbox_encrypt(box,data,len,0,context,secret)==0)
-        send(fd,(const char*)box,(int)(len+EXTRA),0);
+        send_packet(box,len);
 }
 static int32_t queue_age=-1;
 static uint64_t queue_sampled;
@@ -312,7 +381,8 @@ static int receive_packet(uint8_t *box,size_t capacity) {
     message.msg_control=control.bytes;
     message.msg_controllen=sizeof control.bytes;
     int n=(int)recvmsg(fd,&message,0);
-    if(n<0 || (message.msg_flags & MSG_TRUNC)) return -1;
+    if(n<0) return -1;
+    if(message.msg_flags & MSG_TRUNC) return (int)capacity;
     for(struct cmsghdr *c=CMSG_FIRSTHDR(&message);c;c=CMSG_NXTHDR(&message,c)) {
         if(c->cmsg_level!=SOL_SOCKET || c->cmsg_type!=SCM_TIMESTAMP ||
            c->cmsg_len<CMSG_LEN(sizeof(struct timeval))) continue;
@@ -334,8 +404,13 @@ static int receive_packet(uint8_t *box,size_t capacity) {
 int32_t el_recv(void *data) {
     uint8_t box[MAX_PACKET+EXTRA+1],plain[MAX_PACKET];
     int n=receive_packet(box,sizeof box);
+    if(startup.waiting) {
+        if(n<0) record_socket_error();
+        else startup.received++;
+    }
     if(n<HEADER+EXTRA || n>MAX_PACKET+EXTRA) return 0;
     if(hydro_secretbox_decrypt(plain,box,n,0,context,secret)!=0) return 0;
+    if(startup.waiting) startup.authenticated++;
     uint64_t count;
     memcpy(&count,plain+40,8);
     if(count>16 || n!=HEADER+EXTRA+16*count) return 0;

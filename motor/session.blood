@@ -27,6 +27,7 @@ struct Session {
     guard_until: u64 = 0
     entered_at: u64 = 0
     link: LinkCheck = LinkCheck {}
+    latency: LatencyCheck = LatencyCheck {}
     queue_age: i32 = -1
     timing: Timing = Timing {}
     typing: Typing = Typing {}
@@ -172,6 +173,7 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
         if Platform.start() == 0 { return false }
         s.tx.echo = p.origin
         s.ready = true
+        if s.win { s.link.auto_start = now + 750000 }
         s.dirty = true
         Platform.status(1)
     }
@@ -182,6 +184,7 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
         sample_socket(mut s.timing, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
     }
     if !s.win && s.link.phase != 0 {
+        if p.ack < s.tx.first + s.tx.count { sample_reply(mut s.latency, p.ack, now) }
         first_arrival(mut s.link, now, age)
         if adaptive(s.link.phase) {
             let late = s.link.controlled.late_ingress
@@ -214,6 +217,9 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
             if !read_screen(mut s.peer, p, i) { return false }
         } else if kind == 10 {
             if i == 0 || p.events[4*i-4] != 9 { return false }
+        } else if kind == 11 {
+            // Diagnostic only. The ordinary cumulative ACK is the reply.
+            continue
         } else if kind == 8 {
             accept_pace(mut s, p.ack, code, now)
         } else if kind == 7 {
@@ -287,6 +293,9 @@ fn flush_motion(mut s: Session) needs { Platform } {
 
 fn transmit_due(s: Session, now: u64) -> bool {
     if s.dirty { return true }
+    // Pending display records do not need the active input retry rate.
+    // The first hello and replies to incoming hellos are always immediate.
+    if !s.ready { return now - s.last_tx >= 250000 }
     // A pending position replaces the scheduled post-motion refresh.
     // Unacknowledged user transitions keep their own retry deadline.
     if s.motion_waiting {
@@ -318,6 +327,7 @@ fn session(id: u64, win: bool) needs { Platform } {
     let p = Packet {}
     let started = Platform.now()
     let previous = started
+    let notice = started + 5000000
     loop {
         let now = Platform.now()
         if s.receiving && now - previous > s.timing.loop_peak {
@@ -333,9 +343,13 @@ fn session(id: u64, win: bool) needs { Platform } {
             Platform.status(2)
             break
         }
-        if !s.ready && now - started > 60000000 {
+        if !s.ready && now >= notice {
             Platform.status(3)
-            break
+            notice = now + 60000000
+            // A peer may have restarted during an incomplete handshake.
+            // Discard only the provisional echo and keep our own challenge.
+            s.tx.echo = 0
+            s.dirty = true
         }
         // Bounded nonblocking drain. Never wait for a batch to fill.
         let batch: u64 = 0
@@ -363,6 +377,7 @@ fn session(id: u64, win: bool) needs { Platform } {
             transmitted(mut s, now)
         }
         let wait = if batch == 32 { 0 }
+            else if !s.ready { 50000 }
             else if s.tx.count > 0 || s.refresh > 0 || s.receiving || s.link.phase != 0 { 1000 }
             else { 5000 }
         if Platform.poll(mut e, wait) != 0 && !local(mut s, e) { break }
@@ -447,4 +462,17 @@ test "a small reversal does not bounce immediately through the seam" {
             assert s.guard_until == 0 && s.sending
         }
     }
+}
+
+test "waiting for a peer uses a slow retry even with a queued desktop" {
+    let s = Session { win: true, tx: Packet { count: 4 } }
+    assert transmit_due(s, 0)
+    transmitted(mut s, 1000)
+    assert !transmit_due(s, 250999)
+    assert transmit_due(s, 251000)
+    s.dirty = true
+    assert transmit_due(s, 1001)
+    transmitted(mut s, 1001)
+    s.ready = true
+    assert transmit_due(s, 7001)
 }

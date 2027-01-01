@@ -1,10 +1,11 @@
 namespace motor
 
-// After the first F12 return from a long Windows session, compare fixed and
+// After startup or the first F12 return from a long session, compare fixed and
 // adaptive pacing while both desktops are local. Kind 7 carries
 // reliable phase boundaries. The extra datagrams contain no input events.
 struct LinkCheck {
     used: bool = false
+    auto_start: u64 = 0
     phase: i32 = 0
     deadline: u64 = 0
     fixed: Timing = Timing {}
@@ -40,7 +41,15 @@ fn begin_link(mut s: Session, now: u64) needs { Platform } {
 }
 
 fn advance_link(mut s: Session, now: u64) needs { Platform } {
-    if s.link.phase == 0 || now < s.link.deadline { return }
+    if s.win && s.link.auto_start != 0 && now >= s.link.auto_start {
+        s.link.auto_start = 0
+        begin_link(mut s, now)
+    }
+    if s.link.phase == 0 { return }
+    if now < s.link.deadline {
+        if !s.win && request_sample(mut s.latency, mut s.tx, now) { s.dirty = true }
+        return
+    }
     if !s.win || s.tx.count >= 16 {
         cancel_link(mut s)
         return
@@ -78,6 +87,8 @@ fn link_marker(mut s: Session, code: i32, now: u64) needs { Platform } {
     if phase == 5 {
         s.link.phase = 0
         Platform.link_report(s.link.fixed, s.link.controlled)
+        Platform.latency_report(s.latency.count, percentile(s.latency, 50), percentile(s.latency, 95),
+            percentile(s.latency, 99), percentile(s.latency, 100), s.latency.over50, s.latency.pending)
     } else {
         s.link.phase = phase
         s.link.deadline = now + 8000000
@@ -93,7 +104,7 @@ fn link_sample(mut t: Timing, prev: u64, serial: u64, elapsed: u64, before: i32,
 
 test "idle link check uses equal time for both rates and stops at the end" {
     provide { Platform } {
-        let s = Session { win: true, tx: Packet {}, dirty: false }
+        let s = Session { win: true, ready: true, tx: Packet {}, dirty: false }
         begin_link(mut s, 1000)
         for i in 0..4 {
             let t = 1000 + i * 6000000

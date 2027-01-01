@@ -1,0 +1,76 @@
+namespace motor
+
+// One optional, input-free acknowledgement request at a time. The Mac
+// measures both endpoints on its own monotonic clock during the idle test.
+// The time includes retries and both event loops. No clock sync is needed.
+struct LatencyCheck {
+    due: u64 = 0
+    sent: u64 = 0
+    pending: u64 = 0
+    count: u64 = 0
+    over50: u64 = 0
+    samples: [u64; 512] = [0; 512]
+}
+
+fn request_sample(mut l: LatencyCheck, mut p: Packet, now: u64) -> bool {
+    if l.pending != 0 || p.count != 0 || now < l.due || l.count >= 512 { return false }
+    if !push(mut p, 11, 0) { return false }
+    l.sent = now
+    l.pending = p.first
+    l.due = now + 50000
+    true
+}
+
+fn sample_reply(mut l: LatencyCheck, ack: u64, now: u64) {
+    if l.pending == 0 || ack < l.pending || now < l.sent { return }
+    let elapsed = now - l.sent
+    l.pending = 0
+    if elapsed >= 50000 { l.over50 += 1 }
+    let i = l.count
+    loop {
+        if i == 0 || l.samples[i - 1] <= elapsed { break }
+        l.samples[i] = l.samples[i - 1]
+        i -= 1
+    }
+    l.samples[i] = elapsed
+    l.count += 1
+}
+
+fn percentile(l: LatencyCheck, rank: u64) -> u64 {
+    if l.count == 0 { return 0 }
+    l.samples[(l.count * rank - 1) / 100]
+}
+
+test "acknowledgement samples include retries and ignore duplicate replies" {
+    let l = LatencyCheck {}
+    let p = Packet {}
+    assert request_sample(mut l, mut p, 1000)
+    assert p.count == 1 && p.events[0] == 11
+    assert !request_sample(mut l, mut p, 51000)
+    sample_reply(mut l, 0, 51000)
+    sample_reply(mut l, 1, 51000)
+    sample_reply(mut l, 1, 53000)
+    assert l.count == 1 && l.over50 == 1
+    confirm(mut p, 1)
+    assert request_sample(mut l, mut p, 53000)
+    sample_reply(mut l, 2, 55500)
+    confirm(mut p, 2)
+    assert !request_sample(mut l, mut p, 56000)
+    assert percentile(l, 50) == 2500 && percentile(l, 99) == 50000
+    assert push(mut p, 1, 0) && !request_sample(mut l, mut p, 104000)
+}
+
+test "latency percentiles use nearest ranks and bound storage" {
+    let l = LatencyCheck {}
+    let p = Packet {}
+    assert percentile(l, 50) == 0
+    for i in 0..512 {
+        let t = i * 60000
+        assert request_sample(mut l, mut p, t)
+        sample_reply(mut l, p.first, t + 512 - i)
+        confirm(mut p, p.first)
+    }
+    assert percentile(l, 50) == 256 && percentile(l, 95) == 487
+    assert percentile(l, 99) == 507 && percentile(l, 100) == 512
+    assert !request_sample(mut l, mut p, 40000000)
+}
