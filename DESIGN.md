@@ -84,7 +84,11 @@ Before authentication completes, each peer retries every 250 ms regardless of th
 
 During the virtual comparison the Mac sends at most one input-free kind 11 request every 50 ms when the transition queue is empty. The ordinary authenticated acknowledgement closes the sample. Only one request can be pending. Round trips include both event loops and retries. The bounded table holds 512 samples and uses nearest-rank percentiles. A long pause can suppress new samples. Read the sample count and the FLOW gaps alongside the percentiles. These timings cannot be divided by two to infer a one-way input delay.
 
-Run `python3 tests/latency.py` to time three synthetic Linux loopback runs. Each sends 500 pointer changes interleaved with 500 key transitions over the encrypted transport. The processes share a monotonic clock and use simulated adapters. The interval begins at synthetic enqueue and ends at simulated posting. The test reports coalesced pointer updates separately through the posted count. It excludes device polling, physical networking, OS injection and display refresh.
+Run `python3 tests/latency.py` to measure the encrypted transport over Linux loopback. Both processes share a monotonic clock. The interval begins at synthetic enqueue and ends at simulated posting. This excludes device polling, physical networking, OS injection and display refresh.
+
+The first three runs each send 500 pointer changes interleaved with 500 key transitions. The next three use 500 pointer updates and 50 key transitions each, first with normal delivery and then with simulated one-way stalls. The test adapter either holds the outgoing datagrams and releases them in order or drops them during each stall. The requested durations are 85, 100, 120 and 405 ms. The adapter releases on the first send after the deadline and prints the actual duration. The real session timeout remains 500 ms.
+
+Read `motion_gaps_50ms` alongside the posting percentiles. Coalescing can hide a long gap when only the newest position survives. The two catch-up times run from the first resumed send until the receiver reaches the latest pre-release position and posts the last pending key transition, respectively. These measurements isolate recovery work from the simulated outage. They do not identify the cause of a real network interruption.
 
 ## Virtual motion benchmark
 
