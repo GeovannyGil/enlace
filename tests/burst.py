@@ -41,3 +41,11 @@ with tempfile.TemporaryDirectory() as temp:
         "event 2 135 80", "event 5 1 0", "event 2 163 80", "event 2 194 80",
         "batch=31 peak=127351 over25=2 over50=2 requests=0 smoothed=1 settled=0",
     ]
+
+    direct = subprocess.check_output([exe, "mac", "127.0.0.1"], cwd=pkg, text=True, timeout=5,
+                                     env={**os.environ, "TEST_JITTER": "1", "DIRECT": "1"})
+    assert direct.splitlines() == [
+        "event 2 101 80", "event 2 132 80", "event 2 163 80", "event 2 194 80",
+        "batch=31 peak=127351 over25=3 over50=2 requests=0 smoothed=0 settled=0",
+    ]
+    print("OK. Direct delivery and opt-in recovery preserve final positions.")

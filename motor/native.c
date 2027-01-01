@@ -34,6 +34,9 @@ static int live, captured, width=1920, height=1080;
 #include "desktop.h"
 static int keys[256], buttons[4], key_repeat;
 static Input queue[256];
+static uint64_t enqueued_at[256],input_queue_peak;
+static uint32_t hook_ms;
+static int priority_raised;
 static unsigned head,tail;
 static uint8_t secret[hydro_secretbox_KEYBYTES];
 static const char *context;
@@ -86,8 +89,31 @@ typedef struct {
     uint64_t timestamps,queue_peak,ingress_extra,loop_peak,late_ingress,elapsed_us,over_25,over_50,requests;
     uint64_t updates,flow_us,longest,freezes,stale,source_gaps;
     uint64_t before_socket,after_socket,mixed,unclassified,pre_us,post_us,smoothed,settled;
+    uint64_t key_downs,key_stamps,key_late,key_extra,key_queue,key_post;
 } Timing;
+int32_t el_smoothing(void) {
+    const char *value=getenv("ENLACE_SMOOTH");
+    return value && !strcmp(value,"1");
+}
+typedef struct {
+    uint64_t pressed,acked,over25,over50,total,peak,loop_peak,stalls,send_peak;
+} SenderTiming;
+void el_tx_report(const SenderTiming *t) {
+    printf("ENLACE TX | key_downs=%" PRIu64 " acked=%" PRIu64
+           " ack_25ms=%" PRIu64 " ack_50ms=%" PRIu64 " ack_mean_us=%" PRIu64
+           " ack_max_us=%" PRIu64 " loop_max_us=%" PRIu64 " loop_25ms=%" PRIu64
+           " send_max_us=%" PRIu64 " hook_max_ms=%" PRIu32
+           " input_queue_max_us=%" PRIu64 " priority_raised=%d\n",
+           t->pressed,t->acked,t->over25,t->over50,t->acked?t->total/t->acked:0,
+           t->peak,t->loop_peak,t->stalls,t->send_peak,hook_ms,input_queue_peak,priority_raised);
+}
 void el_report(const Timing *t) {
+    if(t->key_downs) {
+        printf("ENLACE KEYS | key_downs=%" PRIu64 " timed=%" PRIu64
+               " extra_25ms=%" PRIu64 " extra_max_us=%" PRIu64
+               " queue_max_us=%" PRIu64 " post_max_us=%" PRIu64 "\n",
+               t->key_downs,t->key_stamps,t->key_late,t->key_extra,t->key_queue,t->key_post);
+    }
     printf("ENLACE RX | samples=%" PRIu64 " timed=%" PRIu64
            " seq_gaps=%" PRIu64 " delays_12ms=%" PRIu64
            " extra_max_us=%" PRIu64 " batch_max=%" PRIu64
@@ -125,7 +151,7 @@ static void stop_link_timer(void) {
 }
 void el_status(int32_t code) {
     switch (code) {
-    case 1: puts("Enlace 0.7.0 connected. Cross the inner edge. Press F12 on the sender to return."); break;
+    case 1: puts("Enlace 0.8.0 connected. Cross the inner edge. Press F12 on the sender to return."); break;
     case 2: puts("No response for 500 ms. Returning to local control. Restart both peers."); break;
     case 3: puts("No peer after 60 s. Check the IP address, pairing key and firewall."); break;
     case 5:
@@ -142,6 +168,7 @@ void el_status(int32_t code) {
 static void finish(int sig) { (void)sig; done=1; }
 static void enqueue(int kind,int a,int b) {
     if (tail-head>=256) { done=1; return; }
+    if(kind==4) enqueued_at[tail%256]=el_now();
     queue[tail++%256]=(Input){kind,a,b};
 }
 static void system_inject(int kind,int a,int b);
@@ -150,6 +177,7 @@ static void system_stop(void);
 static void system_wait(int us);
 static int system_init(int role);
 void el_capture(int32_t enable,int32_t y) {
+    if(enable) { input_queue_peak=0; hook_ms=0; priority_raised=0; }
     captured=enable;
     system_capture(enable,y);
     puts(enable?"Remote control active. Press F12 to return.":"Local control.");
@@ -265,7 +293,14 @@ void el_send(const void *data) {
         send(fd,(const char*)box,(int)(len+EXTRA),0);
 }
 static int32_t queue_age=-1;
-int32_t el_socket_delay(void) { return queue_age; }
+static uint64_t queue_sampled;
+int32_t el_socket_delay(uint64_t now) {
+    // Pair the wall clock socket timestamp with the monotonic read clock.
+    // Include validation and scheduling between recvmsg and Blood dispatch.
+    if(queue_age<0 || now<queue_sampled || now-queue_sampled>=1000000) return -1;
+    uint64_t total=(uint64_t)queue_age+now-queue_sampled;
+    return total<1000000?(int32_t)total:-1;
+}
 static int receive_packet(uint8_t *box,size_t capacity) {
     queue_age=-1;
 #if !defined(_WIN32) && defined(SO_TIMESTAMP) && defined(SCM_TIMESTAMP)
@@ -283,7 +318,10 @@ static int receive_packet(uint8_t *box,size_t capacity) {
            c->cmsg_len<CMSG_LEN(sizeof(struct timeval))) continue;
         struct timeval arrival,now;
         memcpy(&arrival,CMSG_DATA(c),sizeof arrival);
+        uint64_t start=el_now();
         if(gettimeofday(&now,NULL)!=0) break;
+        queue_sampled=el_now();
+        if(queue_sampled-start>1000) break;
         int64_t us=(now.tv_sec-arrival.tv_sec)*1000000LL+now.tv_usec-arrival.tv_usec;
         if(us>=0 && us<1000000) queue_age=(int32_t)us;
         break;
@@ -309,7 +347,14 @@ int32_t el_poll(Input *event,int32_t us) {
     if(!done && head==tail) system_wait(us);
     if(done) { *event=(Input){7,0,0}; return 1; }
     if(head==tail) return 0;
-    *event=queue[head++%256]; return 1;
+    *event=queue[head%256];
+    if(event->kind==4) {
+        uint64_t delay=el_now()-enqueued_at[head%256];
+        if(delay>input_queue_peak) input_queue_peak=delay;
+        enqueued_at[head%256]=0;
+    }
+    head++;
+    return 1;
 }
 
 #ifdef _WIN32

@@ -1,0 +1,128 @@
+namespace motor
+
+// Track only aggregate elapsed times. There is no extra network traffic.
+// Each of the 16 in-flight transition IDs owns a slot until acknowledged.
+@repr(C)
+struct SenderTiming {
+    pressed: u64 = 0
+    acked: u64 = 0
+    over25: u64 = 0
+    over50: u64 = 0
+    total: u64 = 0
+    peak: u64 = 0
+    loop_peak: u64 = 0
+    stalls: u64 = 0
+    send_peak: u64 = 0
+}
+
+struct Typing {
+    active: bool = false
+    start: [u64; 16] = [0; 16]
+    tx: SenderTiming = SenderTiming {}
+}
+
+fn note_keys(mut t: Typing, p: Packet, through: u64, now: u64) {
+    if !t.active { return }
+    for i in 0..p.count {
+        let id = p.first + i
+        if id <= through || p.events[i * 4] != 4 || p.events[i * 4 + 1] <= 0 { continue }
+        t.start[id % 16] = now
+        t.tx.pressed += 1
+    }
+}
+
+fn key_acks(mut t: Typing, p: Packet, ack: u64, now: u64) {
+    if !t.active || ack < p.first || ack >= p.first + p.count { return }
+    for id in p.first..=ack {
+        let slot = id % 16
+        let start = t.start[slot]
+        if start == 0 { continue }
+        t.start[slot] = 0
+        if now < start { continue }
+        let elapsed = now - start
+        t.tx.acked += 1
+        t.tx.total += elapsed
+        if elapsed > t.tx.peak { t.tx.peak = elapsed }
+        if elapsed >= 25000 { t.tx.over25 += 1 }
+        if elapsed >= 50000 { t.tx.over50 += 1 }
+    }
+}
+
+fn report_tx(mut t: Typing) needs { Platform } {
+    if !t.active { return }
+    Platform.tx_report(t.tx)
+    t.active = false
+}
+
+// Sender and receiver clocks have unrelated origins. Compare the transit
+// offset of the accepted packet to the best recent offset on this same path.
+@derive(Copy)
+struct Transit {
+    reset: u64 = 0
+    best: i64 = 0
+}
+
+fn transit_extra(mut transit: Transit, serial: u64, now: u64, age: i32) -> i64 {
+    if age < 0 || serial < 281474976710656 { return -1 }
+    let offset = now.to_i64() - age.to_i64() - (serial / 65536).to_i64()
+    if now >= transit.reset {
+        transit.reset = now + 10000000
+        transit.best = offset
+        return -1
+    }
+    if offset < transit.best { transit.best = offset }
+    offset - transit.best
+}
+
+fn key_arrival(mut t: Timing, extra: i64, age: i32, dispatch: u64, cost: u64) {
+    t.key_downs += 1
+    if extra >= 0 {
+        t.key_stamps += 1
+        if extra >= 25000 { t.key_late += 1 }
+        if extra.to_u64() > t.key_extra { t.key_extra = extra.to_u64() }
+    }
+    if age >= 0 {
+        let queued = age.to_u64() + dispatch
+        if queued > t.key_queue { t.key_queue = queued }
+    }
+    if cost > t.key_post { t.key_post = cost }
+}
+
+test "a retried key measures from the first send and a duplicate ack counts once" {
+    let t = Typing { active: true }
+    let p = Packet { first: 16 }
+    assert push(mut p, 4, 33) && push(mut p, 4, -33) && push(mut p, 5, 1)
+    note_keys(mut t, p, 15, 1000)
+    note_keys(mut t, p, 18, 21000)
+    key_acks(mut t, p, 19, 22000)
+    assert t.tx.acked == 0 && t.tx.pressed == 1
+    key_acks(mut t, p, 16, 51000)
+    key_acks(mut t, p, 18, 71000)
+    assert t.tx.acked == 1 && t.tx.peak == 50000
+    assert t.tx.over25 == 1 && t.tx.over50 == 1 && t.tx.total == 50000
+    confirm(mut p, 18)
+    p.first = 32
+    assert push(mut p, 4, 65)
+    note_keys(mut t, p, 31, 75000)
+    key_acks(mut t, p, 32, 79000)
+    assert t.tx.acked == 2 && t.tx.total == 54000 && t.tx.over25 == 1
+}
+
+test "receiver distinguishes repeated transit delay from local queue age and posting time" {
+    let b = Transit {}
+    let t = Timing {}
+    let p = serial_after(0, 1200000)
+    assert transit_extra(mut b, p, 100000, 100) == -1
+    let q = serial_after(p, 1202000)
+    let extra = transit_extra(mut b, q, 182300, 400)
+    assert extra == 80000
+    key_arrival(mut t, extra, 400, 10, 48)
+    let r = serial_after(q, 1302000)
+    let local_delay = transit_extra(mut b, r, 282000, 80100)
+    assert local_delay == 0
+    key_arrival(mut t, local_delay, 80100, 20, 320)
+    key_arrival(mut t, -1, -1, 0, 11)
+    assert t.key_downs == 3 && t.key_stamps == 2 && t.key_late == 1
+    assert t.key_extra == 80000 && t.key_queue == 80120 && t.key_post == 320
+    assert transit_extra(mut b, r, 10200000, 30) == -1
+}

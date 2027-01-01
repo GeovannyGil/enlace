@@ -21,6 +21,7 @@ Use Linux with Blood 0.0.27, Clang 19, Zig 0.15.2, Python 3.10+ and a C compiler
 python3 tests/burst.py
 python3 tests/integration.py
 python3 tests/displays.py
+python3 tests/typing.py
 python3 tests/link.py
 python3 tests/updates.py
 ./scripts/cross.sh

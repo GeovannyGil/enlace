@@ -41,6 +41,12 @@ struct Timing {
     post_us: u64 = 0
     smoothed: u64 = 0
     settled: u64 = 0
+    key_downs: u64 = 0
+    key_stamps: u64 = 0
+    key_late: u64 = 0
+    key_extra: u64 = 0
+    key_queue: u64 = 0
+    key_post: u64 = 0
 }
 
 fn observe(mut t: Timing, prev: u64, next: u64, dt: u64) {

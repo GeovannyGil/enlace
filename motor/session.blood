@@ -29,6 +29,9 @@ struct Session {
     link: LinkCheck = LinkCheck {}
     queue_age: i32 = -1
     timing: Timing = Timing {}
+    typing: Typing = Typing {}
+    transit: Transit = Transit {}
+    smoothing: bool = false
     pending_motion: bool = false
     remote_buttons: i32 = 0
     recovery: Recovery = Recovery {}
@@ -83,6 +86,8 @@ fn local(mut s: Session, e: Input) -> bool needs { Platform } {
         s.tx.sx = 0
         s.tx.sy = 0
         s.pace = Pacing {}
+        if s.typing.active { report_tx(mut s.typing) }
+        s.typing = Typing { active: true }
         s.sending = true
         s.dirty = true
         Platform.capture(1, e.a)
@@ -170,7 +175,8 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
         s.dirty = true
         Platform.status(1)
     }
-    let age = Platform.socket_delay()
+    let age = Platform.socket_delay(now)
+    let extra = transit_extra(mut s.transit, p.serial, now, age)
     if s.receiving {
         observe(mut s.timing, s.seen, p.serial, now - s.last_rx)
         sample_socket(mut s.timing, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
@@ -185,13 +191,17 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
             link_sample(mut s.link.fixed, s.seen, p.serial, now - s.last_rx, s.queue_age, age)
         }
     }
-    track_burst(mut s, p, now)
+    if s.smoothing { track_burst(mut s, p, now) }
     s.queue_age = age
     s.last_rx = now
     s.seen = p.serial
     s.remote_w = p.width
     s.remote_h = p.height
+    key_acks(mut s.typing, s.tx, p.ack, now)
     confirm(mut s.tx, p.ack)
+    if !s.sending && s.typing.active && s.typing.tx.acked == s.typing.tx.pressed {
+        report_tx(mut s.typing)
+    }
     if p.count > 0 { s.dirty = true }
     for i in 0..p.count {
         let id = p.first + i
@@ -240,7 +250,11 @@ fn receive(mut s: Session, p: Packet, now: u64) -> bool needs { Platform } {
             let n = if code > 0 { code } else { -code }
             let down = if code > 0 { 1 } else { 0 }
             if kind == 4 {
+                let post = Platform.now()
                 Platform.inject(4, n - 1, down)
+                if down != 0 {
+                    key_arrival(mut s.timing, extra, age, post - now, Platform.now() - post)
+                }
             } else if n <= 3 {
                 if down != 0 { s.remote_buttons += 1 }
                 else if s.remote_buttons > 0 { s.remote_buttons -= 1 }
@@ -298,6 +312,8 @@ fn transmitted(mut s: Session, now: u64) {
 fn session(id: u64, win: bool) needs { Platform } {
     let s = Session { win, tx: Packet { origin: id, width: Platform.width(), height: Platform.height() } }
     if !announce(mut s.home, mut s.tx) { return }
+    s.smoothing = !win && Platform.smoothing() != 0
+    defer report_tx(mut s.typing)
     let e = Input {}
     let p = Packet {}
     let started = Platform.now()
@@ -306,6 +322,11 @@ fn session(id: u64, win: bool) needs { Platform } {
         let now = Platform.now()
         if s.receiving && now - previous > s.timing.loop_peak {
             s.timing.loop_peak = now - previous
+        }
+        if s.sending {
+            let dt = now - previous
+            if dt > s.typing.tx.loop_peak { s.typing.tx.loop_peak = dt }
+            if dt >= 25000 { s.typing.tx.stalls += 1 }
         }
         previous = now
         if s.ready && now - s.last_rx > 500000 {
@@ -324,14 +345,20 @@ fn session(id: u64, win: bool) needs { Platform } {
             if !receive(mut s, p, Platform.now()) { return }
         }
         if s.receiving && batch > s.timing.burst { s.timing.burst = batch }
-        deliver_motion(mut s, Platform.now())
+        if s.smoothing { deliver_motion(mut s, Platform.now()) }
+        else { flush_motion(mut s) }
         now = Platform.now()
         flush_link(mut s, now)
         advance_link(mut s, now)
         if transmit_due(s, now) {
             s.tx.serial = serial_after(s.tx.serial, now - started)
+            if s.tx.count > 0 { note_keys(mut s.typing, s.tx, s.sent_through, now) }
             Platform.send(s.tx)
             if duplicate_input(s.tx, s.sent_through) { Platform.send(s.tx) }
+            if s.sending {
+                let cost = Platform.now() - now
+                if cost > s.typing.tx.send_peak { s.typing.tx.send_peak = cost }
+            }
             s.sent_through = s.tx.first + s.tx.count - 1
             transmitted(mut s, now)
         }

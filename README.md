@@ -1,4 +1,4 @@
-# Enlace 0.7.0
+# Enlace 0.8.0
 
 Share a keyboard, mouse and trackpad between a Mac desktop on the left and a Windows desktop on the right. Move through the facing outer edge of either desktop to switch computers. Press **F12 on the sending keyboard** to return. On a Mac keyboard you may need Fn+F12.
 
@@ -8,7 +8,7 @@ Share a keyboard, mouse and trackpad between a Mac desktop on the left and a Win
 
 ## Updating from an earlier release
 
-Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.7.0 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
+Return with F12, stop both terminals with Ctrl+C and reopen your existing launchers. The launcher checks for a signed engine before starting. Look for `Enlace 0.8.0 connected` on each computer. Keep your existing pairing key. Launching the engine directly bypasses updates.
 
 ## Multiple displays
 
@@ -16,7 +16,7 @@ Use extended desktop mode and arrange the displays in the operating system setti
 
 For two stacked monitors on each side, the upper displays connect to each other and the lower displays connect to each other. The primary display can be in either row. Cross the left edge of either Windows monitor or the right edge of either Mac monitor. Entry height is proportional within the matching row. Move up or down to reach the other display on the same computer. Returning through the edge or pressing F12 uses the current row.
 
-With side-by-side displays, the internal edge stays local. Use the outer edge facing the other computer. Run 0.7.0 on both computers for layout-aware routing.
+With side-by-side displays, the internal edge stays local. Use the outer edge facing the other computer. Run 0.8.0 on both computers for layout-aware routing.
 
 ## Keyboard shortcuts
 
@@ -73,7 +73,20 @@ On Windows run
 
 6. Try crossing without held buttons or modifiers. The Windows mouse goes left to enter the Mac. The Mac trackpad goes right to enter Windows. After returning you can swipe straight back through the edge. During the first 90 ms near the seam, small reversals are ignored for switching screens. Test with an empty document before using important applications. To stop, return to local control and press Ctrl+C in the terminal. Restart both peers if the connection times out.
 
-### Burst smoothing
+### Checking typing under load
+
+On each computer, stop Enlace locally and reopen the existing launcher. Use the Windows keyboard on the Mac in a plain text editor for 20 seconds. Press F12 on Windows and compare the lines from the same session. Try the same text while background work is running and once it finishes. Keep the editor, display and network unchanged. Also type locally into the same editor using the Mac keyboard.
+
+- Windows prints `ENLACE TX`. Check `hook_max_ms`, `input_queue_max_us`, `loop_25ms`, `send_max_us` and `ack_50ms`. The acknowledgement includes the return trip.
+- The Mac prints `ENLACE KEYS` if it received any key-downs. Check `extra_25ms` for unusual arrival delay, `queue_max_us` for local waiting and `post_max_us` for event posting. These timings end before the editor paints a character.
+- Reports contain aggregate counts and timings only. You can share the report lines without sharing the text or your pairing key.
+
+The 500 ms timeout also occurs when you close the other endpoint. It releases remote control. Start both peers again to reconnect.
+
+### Optional burst smoothing
+
+Direct delivery is the default. Set `ENLACE_SMOOTH=1` in the Mac launcher's environment to enable the 0.7.0 experiment for that run.
+
 
 When the Mac receives a burst of pointer movement after a gap, it can cover the remaining distance in up to two extra steps over a target of 8 ms. New movement takes priority. Clicks, drags, keyboard events, scrolling and display crossings bypass the correction. There is no extrapolation during a network gap.
 
@@ -83,7 +96,7 @@ After returning, look for `smoothed` and `settled` in ENLACE RX. The first count
 
 Live Windows-to-Mac motion now uses a fixed 2 ms target interval. Adaptive pacing is confined to the benchmark. It cannot change live pointer behavior. The first position after idle, key transitions, clicks, drags and scrolls still bypass the interval.
 
-1. Start 0.7.0 on both machines. Cross to the Mac with the Windows mouse. Move continuously in circles for 20 seconds, then press F12 on Windows. The Mac prints `ENLACE RX` for actual input.
+1. Start 0.8.0 on both machines. Cross to the Mac with the Windows mouse. Move continuously in circles for 20 seconds, then press F12 on Windows. The Mac prints `ENLACE RX` for actual input.
 2. Stay on your local desktops for 24 seconds. Windows and the Mac now test the connection with virtual motion. The Mac prints two `ENLACE FLOW` lines. Crossing cancels the test. It runs once per launch after the first F12 return from at least 10 seconds of remote control.
 3. Compare `gaps_50ms` and `stale_ms` between the fixed and adaptive windows. Lower is better. If adaptive shows zero `pace_requests`, both windows used the same target interval. Repeat by restarting both peers. Keep network conditions similar and compare several runs before drawing conclusions.
 
@@ -109,6 +122,6 @@ blood lint
 blood build motor.main --release -o ../enlace
 ```
 
-Use an .exe suffix on Windows. For a local development build run the engine directly with `win PEER_IP` or `mac PEER_IP`. On Linux run `python3 tests/burst.py`, `python3 tests/integration.py`, `python3 tests/displays.py`, `python3 tests/link.py` and `python3 tests/updates.py` from the root. The integration fixture needs two free loopback UDP ports. See [UPDATES.md](UPDATES.md) for release builds.
+Use an .exe suffix on Windows. For a local development build run the engine directly with `win PEER_IP` or `mac PEER_IP`. On Linux run `python3 tests/burst.py`, `python3 tests/integration.py`, `python3 tests/displays.py`, `python3 tests/typing.py`, `python3 tests/link.py` and `python3 tests/updates.py` from the root. The integration fixture needs two free loopback UDP ports. See [UPDATES.md](UPDATES.md) for release builds.
 
 MIT license for Enlace. The vendored libhydrogen library uses the ISC license. Additional notices are under `licencias`.

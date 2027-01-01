@@ -1,6 +1,6 @@
 // Win32 low-level hooks run on the thread that pumps the message queue.
 #include <timeapi.h>
-static int timer_active;
+static int timer_active,old_priority;
 static HHOOK mouse_hook,keyboard_hook;
 static POINT anchor;
 static int edge_armed;
@@ -11,7 +11,13 @@ static LRESULT CALLBACK keyboard_proc(int n,WPARAM msg,LPARAM arg) {
     int down=!(k->flags&LLKHF_UP);
     if(k->vkCode==VK_F12) {
         if(down) enqueue(6,anchor.y,0);
-    } else enqueue(4,(int)k->vkCode,down);
+    } else {
+        // Hook timestamps and GetTickCount share the millisecond uptime clock.
+        // Ignore implausible values and clock quantization at the low end.
+        DWORD age=GetTickCount()-k->time;
+        if(age<5000 && age>hook_ms) hook_ms=age;
+        enqueue(4,(int)k->vkCode,down);
+    }
     return 1;
 }
 static int can_cross(void) {
@@ -82,10 +88,15 @@ static void system_capture(int enable,int y) {
     if(enable) {
         keyboard_hook=SetWindowsHookExW(WH_KEYBOARD_LL,keyboard_proc,GetModuleHandleW(NULL),0);
         if(!keyboard_hook) { done=1; return; }
+        // A bounded scheduling hint for the input loop while routing remotely.
+        old_priority=GetThreadPriority(GetCurrentThread());
+        if(old_priority==THREAD_PRIORITY_NORMAL)
+            priority_raised=SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL)!=0;
         // Match the precision request to the period of active control.
         timer_active=(timeBeginPeriod(1)==TIMERR_NOERROR);
         SetCursorPos(anchor.x,anchor.y);
     } else {
+        if(priority_raised) (void)SetThreadPriority(GetCurrentThread(),old_priority);
         if(timer_active) { timeEndPeriod(1); timer_active=0; }
         if(keyboard_hook) UnhookWindowsHookEx(keyboard_hook);
         keyboard_hook=NULL;

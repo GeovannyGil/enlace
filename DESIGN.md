@@ -24,7 +24,20 @@ Each 72-byte little-endian header precedes up to 16 outstanding transitions of 1
 
 Windows transmits the first pointer position after idle immediately. During ordinary continuous motion it combines pointer-only reports within 2 ms of a previous motion transmission. Each delta updates the absolute position, even near screen edges. When movement stops the next due send includes the final position. Clicks, keys, drags, scrolling and screen changes bypass the rate limit. Unacknowledged transitions normally retry after about 6 ms. After movement stops, two state refreshes are scheduled about 4 and 8 ms apart. The idle heartbeat interval is 50 ms. Missed packets, OS scheduling and timers can change these timings. A full input queue, exhausted transition window or 500 ms without valid traffic ends the session. The receiver attempts to release pressed keys and buttons on shutdown.
 
-### Live burst recovery in 0.7.0
+### Keyboard diagnostics in 0.8.0
+
+During remote capture only, the Windows input thread requests above-normal priority if it was running at normal priority. The previous priority is restored on release. The mouse and keyboard share that thread. The peer protocol and heartbeat rate are unchanged.
+
+The sender reports aggregate timing after release and acknowledgement, or incomplete counts on shutdown. Its key-down count includes modifiers, repeats and translated shortcuts. A 16-slot table stores the first send time of each outstanding key-down by transition ID. Retries never overwrite that time. A cumulative acknowledgement gives a round trip including receiver work, retransmissions, the return path and sender scheduling. It is not a one-way estimate. The sender loop peak includes intentional polling waits. The hook age is a coarse Windows uptime estimate in milliseconds, subject to system clock granularity. The queue peak covers local enqueue to dequeue. The send peak covers preparation and dispatch, including any duplicate.
+
+The receiver compares the kernel arrival time of each delivered key-down packet with its sender timestamp, relative to the best offset seen in a ten-second window of all accepted packets. The first packet in each window sets the baseline. Missing or invalid timestamps are excluded from the relative measurement. This measures excess transit of the accepted copy, so earlier lost copies are visible only in acknowledgement timing. Clock drift and system clock changes can affect the estimate.
+
+The receiver pairs the socket clock with a monotonic clock sample near the read. It includes validation and dispatch time when estimating how long data has waited before OS posting. Key posting duration ends when the OS call returns. Application rendering time is outside this measurement. No per-key timing series, key codes, text or new event payloads are logged or sent for diagnostics.
+
+### Optional live burst recovery
+
+Starting in 0.8.0 the Mac delivers the newest available position directly by default. Set `ENLACE_SMOOTH=1` on the Mac for the following 0.7.0 behavior.
+
 
 After at least 25 ms between accepted packets, the Mac looks for three or more changes of position in one nonblocking drain. A pointer-only jump of at least 12 points within one display qualifies. The receiver posts the midpoint immediately, moves halfway through the remaining distance at 4 ms and posts the exact destination at 8 ms. These deadlines are checked by the existing loop. A late wake skips obsolete steps. Timing is subject to OS scheduling and display refresh.
 

@@ -60,6 +60,14 @@ with tempfile.TemporaryDirectory() as temp:
          (162,1),(160,1),(162,0),(164,1),(77,1),(77,0),(160,0),(164,0),
          (162,1),(162,0)]]
     import re
+    def report(log, name):
+        line = next(x for x in log.splitlines() if x.startswith(name + " | key_downs="))
+        return {k:int(v) for k,v in re.findall(r"(\w+)=(\d+)", line)}
+    tx, rx = report(a, "ENLACE TX"), report(b, "ENLACE KEYS")
+    count = sum(line.endswith(" 1") for line in events(b,4))
+    assert tx["key_downs"] == tx["acked"] == rx["key_downs"] == count
+    assert tx["ack_max_us"] >= tx["ack_mean_us"] > 0
+    assert rx["timed"] > 0 and "post_max_us" in rx
     assert "ingress_12ms=" in b and "feedback=" not in b
     assert any(int(n)>0 for n in re.findall(r"timestamps=(\d+)", b)), b
     assert "500 ms" in a and "capture 0" in a and "capture 0" in b

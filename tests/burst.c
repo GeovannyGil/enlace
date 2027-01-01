@@ -43,7 +43,9 @@ void el_report(const Timing *t) {
 void el_inject(int kind,int a,int b) {
     printf("event %d %d %d\n",kind,a,b);
 }
-int32_t el_socket_delay(void) {
+void el_tx_report(const void *t) {}
+int el_smoothing(void) { return !getenv("DIRECT"); }
+int32_t el_socket_delay(uint64_t at) {
     if(jitter) return 0;
     return (n>=2 && n<=25) ? (int32_t)(25-n)*1000 : 0;
 }
